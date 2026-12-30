@@ -1,0 +1,6 @@
+{
+  "name": "잿빛 성약 (Ashen Covenant)",
+  "description": "액트 1부터 액트 10까지 챔피언 몬스터, 중간 보스, 최종 보스를 직접 회피하며 돌파하는 디아블로·PoE 스타일의 고난도 다크 판타지 액션 RPG.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

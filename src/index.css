@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #0b0a0d;
+  --bg-surface: #151219;
+  --bg-elevated: #1c1822;
+  --border-iron: #2e2836;
+  --border-gold: #785d28;
+  --text-primary: #e6e0d4;
+  --text-muted: #9e9589;
+  --accent-crimson: #c82333;
+  --accent-gold: #c89b3c;
+  --accent-mana: #2e6be6;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  }
+
+  .font-display {
+    font-family: 'Cinzel', 'Noto Serif KR', Georgia, serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle gothic scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #100e13;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #332c3c;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #52465f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
