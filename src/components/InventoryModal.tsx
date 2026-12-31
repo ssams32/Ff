@@ -29,6 +29,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import portraitUrl from '../assets/images/exile_portrait_1798545086097.jpg';
 
 interface InventoryModalProps {
   profile: PlayerProfile;
@@ -50,7 +51,6 @@ interface InventoryModalProps {
 }
 
 const EQUIP_SLOTS: EquipSlot[] = ['weapon', 'helm', 'armor', 'gloves', 'boots', 'ring', 'amulet'];
-const PORTRAIT_IMG = '/src/assets/images/exile_portrait_1798545086097.jpg';
 
 export const InventoryModal: React.FC<InventoryModalProps> = ({
   profile,
@@ -150,19 +150,31 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             <span className="text-xs font-mono-num text-[#9E9589]">
               골드 <strong className="text-[#FACC15]">{profile.gold.toLocaleString()}</strong>
               {' · '}
-              <span style={{ color: CURRENCY_META.transmuteShards.color }}>
+              <span
+                style={{ color: CURRENCY_META.transmuteShards.color }}
+                title={CURRENCY_META.transmuteShards.flavorText}
+              >
                 변성 {profile.currencies.transmuteShards}
               </span>
               {' · '}
-              <span style={{ color: CURRENCY_META.regalShards.color }}>
+              <span
+                style={{ color: CURRENCY_META.regalShards.color }}
+                title={CURRENCY_META.regalShards.flavorText}
+              >
                 제왕 {profile.currencies.regalShards}
               </span>
               {' · '}
-              <span style={{ color: CURRENCY_META.chaosShards.color }}>
+              <span
+                style={{ color: CURRENCY_META.chaosShards.color }}
+                title={CURRENCY_META.chaosShards.flavorText}
+              >
                 혼돈 {profile.currencies.chaosShards}
               </span>
               {' · '}
-              <span style={{ color: CURRENCY_META.bloodRelics.color }}>
+              <span
+                style={{ color: CURRENCY_META.bloodRelics.color }}
+                title={CURRENCY_META.bloodRelics.flavorText}
+              >
                 성유물 {profile.currencies.bloodRelics}
               </span>
             </span>
@@ -215,7 +227,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               <div className="w-16 h-16 border border-[#5B4930] bg-[#1B1622] shrink-0 overflow-hidden">
                 {!portraitFailed ? (
                   <img
-                    src={PORTRAIT_IMG}
+                    src={portraitUrl}
                     alt="추방자 초상화"
                     referrerPolicy="no-referrer"
                     onError={() => setPortraitFailed(true)}

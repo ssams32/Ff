@@ -6,6 +6,7 @@ import {
   SupportRuneId,
   WeaponType,
 } from '../types';
+import { SKILL_FLAVOR } from './itemFlavors';
 
 export const WEAPON_TYPE_LABELS: Record<WeaponType | 'ANY', string> = {
   SWORD: '대검 / 도끼',
@@ -27,6 +28,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 1.28,
     range: 92,
     description: '전방 넓은 부채꼴을 강하게 베어 물리 피해를 주고 소량의 마나를 회복합니다.',
+    flavorText: SKILL_FLAVOR.heavy_strike,
     color: '#E5DDD0',
   },
   whirlwind_slash: {
@@ -40,6 +42,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 1.45,
     range: 108,
     description: '주변 360도를 휩쓰는 회전 참격을 날려 포위한 적들을 베어냅니다.',
+    flavorText: SKILL_FLAVOR.whirlwind_slash,
     color: '#DC2626',
   },
   sunder_slam: {
@@ -53,6 +56,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 2.35,
     range: 160,
     description: '전방 대지를 내리쳐 화염 균열 충격파를 일으키고 적을 잠시 둔화시킵니다.',
+    flavorText: SKILL_FLAVOR.sunder_slam,
     color: '#EF6838',
   },
   twin_shot: {
@@ -66,6 +70,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 0.78,
     range: 560,
     description: '조준 방향으로 날카로운 화살 2발을 연속 발사합니다. 카이팅에 최적화되어 있습니다.',
+    flavorText: SKILL_FLAVOR.twin_shot,
     color: '#D6CFC4',
   },
   rain_of_arrows: {
@@ -79,6 +84,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 2.25,
     range: 460,
     description: '커서 위치에 넓은 화살 비를 쏟아 광역 피해를 입힙니다.',
+    flavorText: SKILL_FLAVOR.rain_of_arrows,
     color: '#C89B3C',
   },
   venom_flurry: {
@@ -92,6 +98,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 0.72,
     range: 420,
     description: '부채꼴로 독 단검 5자루를 투척해 다수의 적에게 혼돈 피해를 입힙니다.',
+    flavorText: SKILL_FLAVOR.venom_flurry,
     color: '#A855F7',
   },
   fireball: {
@@ -105,6 +112,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 1.75,
     range: 540,
     description: '적중 시 폭발하는 거대한 화염구를 발사해 주변 적에게 광역 화염 피해를 줍니다.',
+    flavorText: SKILL_FLAVOR.fireball,
     color: '#F97316',
   },
   arc_lightning: {
@@ -118,6 +126,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 1.55,
     range: 480,
     description: '가장 가까운 적에게 즉발 번개를 내리꽂고 최대 4마리까지 연쇄 전이됩니다.',
+    flavorText: SKILL_FLAVOR.arc_lightning,
     color: '#FACC15',
   },
   frost_nova: {
@@ -131,6 +140,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 1.85,
     range: 175,
     description: '자신 주변에 빙결 파동을 방출해 냉기 피해를 주고 적의 이동·공격 속도를 크게 낮춥니다.',
+    flavorText: SKILL_FLAVOR.frost_nova,
     color: '#58A6FF',
   },
   bone_spear: {
@@ -144,6 +154,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 1.95,
     range: 580,
     description: '모든 적을 관통하며 높은 치명타 확률(+18%)을 지닌 뼈 창을 고속으로 쏘아냅니다.',
+    flavorText: SKILL_FLAVOR.bone_spear,
     color: '#E2D9F3',
   },
   blood_rage: {
@@ -157,6 +168,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 0,
     range: 0,
     description: '6초 동안 공격/시전 속도 +30%, 이동 속도 +15%, 생명력 흡수 +6%를 얻습니다.',
+    flavorText: SKILL_FLAVOR.blood_rage,
     color: '#C82333',
   },
   aegis_ward: {
@@ -170,6 +182,7 @@ export const SKILLS: Record<SkillId, SkillDefinition> = {
     damageMultiplier: 0,
     range: 0,
     description: '4.5초 동안 받는 모든 피해를 32% 감소시키고 모든 원소 저항을 +15% 높입니다.',
+    flavorText: SKILL_FLAVOR.aegis_ward,
     color: '#C89B3C',
   },
 };

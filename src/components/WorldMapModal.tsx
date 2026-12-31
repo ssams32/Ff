@@ -7,6 +7,7 @@ import {
   STAGE_ORDER,
   getStageKey,
 } from '../game/data/acts';
+import { getBossEncounterLine } from '../game/data/story';
 import { Check, Lock, Skull, Swords, X } from 'lucide-react';
 
 interface WorldMapModalProps {
@@ -143,8 +144,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   {selectedAct.midBoss.name}
                 </div>
                 <div className="text-xs text-[#9E9589]">{selectedAct.midBoss.title}</div>
-                <div className="text-[11px] italic text-[#8C8277] pt-1">
-                  {selectedAct.midBoss.quote}
+                <div className="text-[11px] font-display text-[#A89E92] pt-1 leading-relaxed">
+                  “{getBossEncounterLine(selectedAct.id, 'MID_BOSS')}”
                 </div>
               </div>
               <div className="p-3.5 border border-[#4D262B] bg-[#1B1216] space-y-1">
@@ -156,8 +157,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   {selectedAct.actBoss.name}
                 </div>
                 <div className="text-xs text-[#9E9589]">{selectedAct.actBoss.title}</div>
-                <div className="text-[11px] italic text-[#8C8277] pt-1">
-                  {selectedAct.actBoss.quote}
+                <div className="text-[11px] font-display text-[#A89E92] pt-1 leading-relaxed">
+                  “{getBossEncounterLine(selectedAct.id, 'ACT_BOSS')}”
                 </div>
               </div>
             </div>

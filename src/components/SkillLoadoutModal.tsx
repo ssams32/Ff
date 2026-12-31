@@ -215,6 +215,7 @@ export const SkillLoadoutModal: React.FC<SkillLoadoutModalProps> = ({
                 <button
                   key={sk.id}
                   type="button"
+                  title={sk.flavorText}
                   onClick={() => onAssignSkill(activeSlot, sk.id)}
                   className={`text-left p-3.5 border transition-colors flex flex-col justify-between gap-2 cursor-pointer ${
                     isCurrentSlot
@@ -249,6 +250,9 @@ export const SkillLoadoutModal: React.FC<SkillLoadoutModalProps> = ({
                       )}
                     </div>
                     <p className="text-xs text-[#C2B9AC] leading-relaxed pt-1">{sk.description}</p>
+                    <p className="font-display text-[11px] text-[#A89B89] leading-relaxed pt-1 border-t border-[#26202F]/80">
+                      {sk.flavorText}
+                    </p>
                   </div>
 
                   <div className="pt-2 border-t border-[#26202F] flex items-center justify-between text-[11px]">

@@ -24,6 +24,8 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: 'Plus Jakarta Sans', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
 
   .font-display {
@@ -52,6 +54,57 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: #52465f;
+}
+
+@keyframes inkBleedExpand {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+    filter: blur(8px);
+  }
+  55% {
+    opacity: 0.92;
+    filter: blur(1.5px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes inkVerseReveal {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(5px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+.ink-bleed-card {
+  animation: inkBleedExpand 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ink-verse-line {
+  animation: inkVerseReveal 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.rine-parchment {
+  background-color: #1b1612;
+  background-image:
+    radial-gradient(ellipse at 14% 18%, rgba(168, 126, 67, 0.09) 0%, transparent 58%),
+    radial-gradient(ellipse at 88% 82%, rgba(12, 9, 7, 0.62) 0%, transparent 60%),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 29px,
+      rgba(196, 164, 116, 0.07) 30px
+    );
 }
 
 @media (prefers-reduced-motion: reduce) {

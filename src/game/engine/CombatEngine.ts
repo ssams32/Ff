@@ -23,12 +23,12 @@ import {
   WaystoneItem,
 } from '../types';
 import {
-  ALL_RARE_MODIFIER_IDS,
   ELEMENT_LABELS,
   RARE_MODIFIERS,
   getActById,
   getStageQuota,
 } from '../data/acts';
+import { getBossDefeatLines, getBossEncounterLine } from '../data/story';
 import {
   CURRENCY_META,
   RARITY_META,
@@ -36,6 +36,12 @@ import {
   generateWaystone,
 } from '../data/items';
 import { SKILLS, SKILL_SLOT_ORDER, computeSkillManaAndCd } from '../data/skills';
+import {
+  computeActEnemyBaseStats,
+  computeMitigatedPlayerDamage,
+  computePlayerHitDamage,
+  getEligibleRareModifiersForAct,
+} from '../combatMath';
 import { sfx } from '../audio';
 
 interface Pillar {
@@ -186,10 +192,15 @@ export interface CombatCallbacks {
     currency?: { kind: keyof CraftingCurrencies; amount: number };
   }) => boolean;
   onKillRecorded: (tier: EnemyTier, bossDefId?: string) => void;
+  onBossDefeated?: (info: {
+    actId: number;
+    tier: 'MID_BOSS' | 'ACT_BOSS';
+    bossName: string;
+    bossDefId?: string;
+  }) => void;
   onPlayerDeath: (summary: DeathSummary) => void;
   onStageVictory: (info: { bossName?: string; bossDefId?: string; xpBonus: number; goldBonus: number }) => void;
   onFlaskChargesSync: (charges: number[]) => void;
-  onToggleOverlay: (panel: 'INVENTORY' | 'PASSIVE' | 'SKILLS' | 'MAP' | 'PAUSE') => void;
 }
 
 const WORLD_W = 1900;
@@ -245,6 +256,17 @@ export class CombatEngine {
   private mouseDownLeft = false;
   private mouseDownRight = false;
   private keys = new Set<string>();
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private usingTouchAim = false;
+  private heldSkillLeft = false;
+  private heldSkillRight = false;
+  private canvasMoveTouchId: number | null = null;
+  private canvasMoveOriginX = 0;
+  private canvasMoveOriginY = 0;
+  private canvasAttackTouchId: number | null = null;
+  private lastHitFromX = 0;
+  private lastHitFromY = -1;
 
   // Dodge state
   private dodgeTimer = 0;
@@ -410,10 +432,70 @@ export class CombatEngine {
       this.keys.clear();
       this.mouseDownLeft = false;
       this.mouseDownRight = false;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.heldSkillLeft = false;
+      this.heldSkillRight = false;
+      this.canvasMoveTouchId = null;
+      this.canvasAttackTouchId = null;
       sfx.setLowHpFilter(false);
     } else {
       this.lastTs = performance.now();
     }
+  }
+
+  public setTouchMoveVector(vx: number, vy: number): void {
+    const mag = Math.hypot(vx, vy);
+    if (mag <= 0.04) {
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      return;
+    }
+    const clamped = Math.min(1, mag);
+    this.touchMoveX = (vx / mag) * clamped;
+    this.touchMoveY = (vy / mag) * clamped;
+    this.usingTouchAim = true;
+  }
+
+  public setHeldSkill(slot: 'LMB' | 'RMB', held: boolean): void {
+    if (slot === 'LMB') this.heldSkillLeft = held;
+    else this.heldSkillRight = held;
+    if (held) {
+      this.usingTouchAim = true;
+      if (!this.paused && !this.ended) {
+        this.autoAimNearestEnemy();
+        this.castSkill(slot);
+      }
+    }
+  }
+
+  private autoAimNearestEnemy(maxRange = 620): boolean {
+    const rect = this.canvas.getBoundingClientRect();
+    let best: EnemyEntity | null = null;
+    let bestScore = Infinity;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = Math.hypot(e.x - this.px, e.y - this.py);
+      if (d > maxRange) continue;
+      const priorityBias = e.role === 'BOSS' ? -55 : e.tier === 'RARE' ? -30 : 0;
+      const score = d + priorityBias;
+      if (score < bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    if (best) {
+      this.aimAngle = Math.atan2(best.y - this.py, best.x - this.px);
+      this.mouseScreenX = best.x - this.camX + rect.width * 0.5;
+      this.mouseScreenY = best.y - this.camY + rect.height * 0.5;
+      return true;
+    }
+    if (Math.hypot(this.touchMoveX, this.touchMoveY) > 0.08) {
+      this.aimAngle = Math.atan2(this.touchMoveY, this.touchMoveX);
+    }
+    this.mouseScreenX = this.px + Math.cos(this.aimAngle) * 220 - this.camX + rect.width * 0.5;
+    this.mouseScreenY = this.py + Math.sin(this.aimAngle) * 220 - this.camY + rect.height * 0.5;
+    return false;
   }
 
   public triggerFlask(index: number): void {
@@ -454,8 +536,11 @@ export class CombatEngine {
     this.callbacks.onFlaskChargesSync(this.flasks.map((f) => f.currentCharges));
   }
 
-  public triggerSkillSlot(slot: SkillSlotKey): void {
+  public triggerSkillSlot(slot: SkillSlotKey, useAutoAim = false): void {
     if (this.paused || this.ended) return;
+    if (useAutoAim || this.usingTouchAim) {
+      this.autoAimNearestEnemy();
+    }
     this.castSkill(slot);
   }
 
@@ -695,7 +780,7 @@ export class CombatEngine {
         this.log(`차원석 속성: ${this.waystone.mods.map((m) => m.label).join(' · ')}`);
       } else {
         this.warn(`${def.name} — ${def.title} 출현!`, 4.0);
-        this.log(def.quote);
+        this.log(`“${getBossEncounterLine(this.act.id, def.tier)}”`);
       }
     } else {
       // Spawn initial packs including guaranteed Champion pack within first 30 seconds!
@@ -764,16 +849,7 @@ export class CombatEngine {
   }
 
   private getActBaseStats(): { hp: number; dmg: number; xp: number } {
-    const a = this.waystone ? Math.max(10, 9 + this.waystone.tier) : this.act.id;
-    const depthMult = this.stage === 'DEPTHS' || this.stage === 'ACT_BOSS' ? 1.18 : 1.0;
-    const wsHpMult = this.hasWaystoneMod('enemy_hp') ? 1.45 : 1.0;
-    const wsDmgMult = this.hasWaystoneMod('enemy_damage') ? 1.28 : 1.0;
-    const wsXpMult = 1 + (this.waystone?.xpBonusPct ?? 0) / 100;
-
-    const hp = Math.round((56 + Math.pow(a, 2.25) * 26) * depthMult * wsHpMult);
-    const dmg = Math.round((13 + Math.pow(a, 1.72) * 6.2) * depthMult * wsDmgMult);
-    const xp = Math.round((16 + Math.pow(a, 1.75) * 14) * depthMult * wsXpMult);
-    return { hp, dmg, xp };
+    return computeActEnemyBaseStats(this.act.id, this.stage, this.waystone);
   }
 
   private spawnBoss(def: BossDefinition): void {
@@ -854,9 +930,11 @@ export class CombatEngine {
     const arch = this.act.enemies[Math.floor(Math.random() * this.act.enemies.length)];
     const wsHaste = this.hasWaystoneMod('enemy_haste') ? 1.25 : 1.0;
 
+    const eligibleMods = getEligibleRareModifiersForAct(this.act.id);
+
     if (tier === 'RARE') {
       const modCount = this.act.id >= 6 ? 3 : this.act.id >= 3 ? 2 : 1;
-      const mods = [...ALL_RARE_MODIFIER_IDS]
+      const mods = [...eligibleMods]
         .sort(() => Math.random() - 0.5)
         .slice(0, modCount);
       const rareHp = Math.round(base.hp * arch.hpScale * 3.8);
@@ -902,7 +980,7 @@ export class CombatEngine {
     }
 
     if (tier === 'CHAMPION') {
-      const mod = ALL_RARE_MODIFIER_IDS[Math.floor(Math.random() * ALL_RARE_MODIFIER_IDS.length)];
+      const mod = eligibleMods[Math.floor(Math.random() * eligibleMods.length)];
       for (let i = 0; i < 3; i++) {
         const ang = (i / 3) * Math.PI * 2;
         this.spawnSingleEnemy(
@@ -918,7 +996,7 @@ export class CombatEngine {
       return;
     }
 
-    const packSize = 3 + (Math.random() < 0.45 ? 1 : 0);
+    const packSize = 4 + (Math.random() < 0.45 ? 1 : 0);
     for (let i = 0; i < packSize; i++) {
       const ang = (i / packSize) * Math.PI * 2 + Math.random() * 0.4;
       this.spawnSingleEnemy(
@@ -1023,18 +1101,29 @@ export class CombatEngine {
       this.mana = Math.min(this.stats.maxMana, this.mana + this.stats.manaRegen * dt);
     }
 
-    // Update world aim angle from screen mouse
-    const rect = this.canvas.getBoundingClientRect();
-    const worldMouseX = this.camX - rect.width * 0.5 + this.mouseScreenX;
-    const worldMouseY = this.camY - rect.height * 0.5 + this.mouseScreenY;
-    this.aimAngle = Math.atan2(worldMouseY - this.py, worldMouseX - this.px);
+    // Update world aim angle from screen mouse or touch auto-aim
+    if (this.usingTouchAim && !this.mouseDownLeft && !this.mouseDownRight) {
+      if (this.heldSkillLeft || this.heldSkillRight) {
+        this.autoAimNearestEnemy();
+      } else if (Math.hypot(this.touchMoveX, this.touchMoveY) > 0.08) {
+        if (!this.autoAimNearestEnemy(440)) {
+          this.aimAngle = Math.atan2(this.touchMoveY, this.touchMoveX);
+        }
+      }
+    } else {
+      const rect = this.canvas.getBoundingClientRect();
+      const worldMouseX = this.camX - rect.width * 0.5 + this.mouseScreenX;
+      const worldMouseY = this.camY - rect.height * 0.5 + this.mouseScreenY;
+      this.aimAngle = Math.atan2(worldMouseY - this.py, worldMouseX - this.px);
+    }
 
     // Player movement & dodge
     this.updatePlayerMovement(dt);
+    this.updateAutoPickupCurrencyAndGold();
 
-    // Held primary/secondary attacks
-    if (this.mouseDownLeft) this.castSkill('LMB');
-    if (this.mouseDownRight) this.castSkill('RMB');
+    // Held primary/secondary attacks (Mouse or Touch Hold)
+    if (this.mouseDownLeft || this.heldSkillLeft) this.castSkill('LMB');
+    if (this.mouseDownRight || this.heldSkillRight) this.castSkill('RMB');
 
     // Abyssal Rift Event Tick
     if (this.riftEvent && this.riftEvent.state === 'ACTIVE') {
@@ -1178,8 +1267,8 @@ export class CombatEngine {
       return;
     }
 
-    let ix = 0;
-    let iy = 0;
+    let ix = this.touchMoveX;
+    let iy = this.touchMoveY;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
@@ -1187,8 +1276,19 @@ export class CombatEngine {
 
     if (ix !== 0 || iy !== 0) {
       const len = Math.hypot(ix, iy);
-      const spd = this.getEffectiveMoveSpeed();
+      const analogScale = Math.min(1, len);
+      const spd = this.getEffectiveMoveSpeed() * analogScale;
       this.moveEntityWithCollisions((ix / len) * spd * dt, (iy / len) * spd * dt, playerRadius);
+    }
+  }
+
+  private updateAutoPickupCurrencyAndGold(): void {
+    for (let i = this.loots.length - 1; i >= 0; i--) {
+      const l = this.loots[i];
+      if (l.item || l.waystone) continue;
+      if (Math.hypot(l.x - this.px, l.y - this.py) <= 62) {
+        this.collectLootAtIndex(i);
+      }
     }
   }
 
@@ -1249,8 +1349,8 @@ export class CombatEngine {
   private performDodge(): void {
     if (this.dodgeCd > 0 || this.dodgeTimer > 0) return;
 
-    let ix = 0;
-    let iy = 0;
+    let ix = this.touchMoveX;
+    let iy = this.touchMoveY;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
@@ -1318,14 +1418,13 @@ export class CombatEngine {
     weaponBonus = 1,
     extraCritChance = 0
   ): { damage: number; isCrit: boolean } {
-    const base =
-      this.stats.baseDamageMin +
-      Math.random() * (this.stats.baseDamageMax - this.stats.baseDamageMin);
-    const perfectBonus = this.perfectDodgeBuffTimer > 0 ? 45 : 0;
-    const isCrit = Math.random() * 100 < this.stats.critChance + extraCritChance + perfectBonus;
-    const critFactor = isCrit ? this.stats.critMulti : 1;
-    const damage = Math.max(1, Math.round(base * skillMult * weaponBonus * critFactor));
-    return { damage, isCrit };
+    return computePlayerHitDamage({
+      stats: this.stats,
+      skillMult,
+      weaponBonus,
+      extraCritChance,
+      perfectDodgeActive: this.perfectDodgeBuffTimer > 0,
+    });
   }
 
   private castSkill(slot: SkillSlotKey): void {
@@ -1765,7 +1864,28 @@ export class CombatEngine {
 
     dmg = Math.max(1, dmg);
     e.hp -= dmg;
-    e.hitFlash = 0.065; // Crisp 45~65ms pure-white silhouette flash
+    e.hitFlash = 0.085;
+
+    const sparkCount = isCrit ? 9 : isHeavyMelee ? 6 : 4;
+    const baseImpactAng =
+      hitDirX !== 0 || hitDirY !== 0
+        ? Math.atan2(hitDirY, hitDirX)
+        : Math.atan2(e.y - this.py, e.x - this.px);
+    for (let i = 0; i < sparkCount; i++) {
+      const spAng = baseImpactAng + (Math.random() - 0.5) * 1.4;
+      const spSpd = (isCrit ? 115 : 78) + Math.random() * 125;
+      this.effects.push({
+        kind: 'PARTICLE',
+        x: e.x + (Math.random() - 0.5) * e.radius * 0.7,
+        y: e.y + (Math.random() - 0.5) * e.radius * 0.7,
+        vx: Math.cos(spAng) * spSpd,
+        vy: Math.sin(spAng) * spSpd,
+        radius: isCrit ? 3.8 : 2.6,
+        color: isCrit ? '#FDE047' : ELEMENT_LABELS[element].color,
+        life: 0.28,
+        maxLife: 0.28,
+      });
+    }
 
     // Physical Knockback (non-bosses recoil sharply; bosses resist)
     const kbForce = e.role === 'BOSS' ? 28 : isHeavyMelee || isCrit ? 190 : 95;
@@ -1793,10 +1913,10 @@ export class CombatEngine {
     }
 
     this.spawnText(
-      e.x + (Math.random() - 0.5) * 18,
-      e.y - e.radius - 8,
-      isCrit ? `${dmg}!` : `${dmg}`,
-      isCrit ? '#FACC15' : ELEMENT_LABELS[element].color,
+      e.x + (Math.random() - 0.5) * 22,
+      e.y - e.radius - 10,
+      isCrit ? `✦ ${dmg}!` : `${dmg}`,
+      isCrit ? '#FDE047' : ELEMENT_LABELS[element].color,
       isCrit
     );
 
@@ -2011,6 +2131,15 @@ export class CombatEngine {
       sfx.setLowHpFilter(false);
       sfx.play('victory');
       this.triggerShake(0.45, 13, 0, -1);
+      const defeatLines = getBossDefeatLines(this.act.id, e.tier);
+      this.log(`${e.name}: “${defeatLines.lastWords}”`);
+      this.log(`추방자: “${defeatLines.exileLine}”`);
+      this.callbacks.onBossDefeated?.({
+        actId: this.act.id,
+        tier: e.tier,
+        bossName: e.name,
+        bossDefId: e.bossDefId,
+      });
       const xpBonus = Math.round(base.xp * (e.tier === 'ACT_BOSS' ? 14 : 8));
       const goldBonus = Math.round(45 + this.act.id * 38 * (e.tier === 'ACT_BOSS' ? 1.8 : 1.0));
       setTimeout(() => {
@@ -2020,7 +2149,7 @@ export class CombatEngine {
           xpBonus,
           goldBonus,
         });
-      }, 950);
+      }, 1700);
     }
   }
 
@@ -2141,49 +2270,28 @@ export class CombatEngine {
     const graniteActive = this.flaskBuffTimers[3] > 0;
     const graniteArmor = graniteActive ? this.flasks[3]?.armorBonus ?? 0 : 0;
     const graniteRes = graniteActive ? this.flasks[3]?.allResBonus ?? 0 : 0;
-    const aegisRes = this.aegisWardTimer > 0 ? 15 : 0;
 
-    let finalDmg = rawDamage;
-    if (element === 'PHYSICAL') {
-      const totalArmor = this.stats.armor + graniteArmor;
-      const reduction = totalArmor / (totalArmor + rawDamage * 6.5 + 45);
-      finalDmg = rawDamage * (1 - Math.min(0.75, reduction));
-    } else {
-      const baseRes =
-        element === 'FIRE'
-          ? this.stats.fireRes
-          : element === 'COLD'
-          ? this.stats.coldRes
-          : element === 'LIGHTNING'
-          ? this.stats.lightningRes
-          : this.stats.chaosRes;
-      const effRes = Math.max(-60, Math.min(this.stats.maxResCap, baseRes + graniteRes + aegisRes));
-      finalDmg = rawDamage * (1 - effRes / 100);
-    }
-
-    if (this.aegisWardTimer > 0) {
-      finalDmg *= 0.68;
-    }
-
-    finalDmg = Math.max(1, Math.round(finalDmg));
-
-    if (
-      this.stats.uniqueEffects.has('mana_shield') &&
-      !this.stats.keystones.bloodMagic &&
-      this.mana > 0
-    ) {
-      const absorbed = Math.min(this.mana, Math.round(finalDmg * 0.18));
-      this.mana -= absorbed;
-      finalDmg -= absorbed;
-    }
+    const { finalHpDamage, manaAbsorbed } = computeMitigatedPlayerDamage({
+      rawDamage,
+      element,
+      stats: this.stats,
+      currentMana: this.mana,
+      graniteArmorBonus: graniteArmor,
+      graniteResBonus: graniteRes,
+      aegisWardActive: this.aegisWardTimer > 0,
+    });
+    this.mana -= manaAbsorbed;
+    const finalDmg = finalHpDamage;
 
     this.hp -= finalDmg;
-    this.playerHitFlash = 0.24;
+    this.playerHitFlash = 0.26;
     const kickX = attacker ? (this.px - attacker.x) / (Math.hypot(this.px - attacker.x, this.py - attacker.y) || 1) : 0;
     const kickY = attacker ? (this.py - attacker.y) / (Math.hypot(this.px - attacker.x, this.py - attacker.y) || 1) : 1;
+    this.lastHitFromX = -kickX;
+    this.lastHitFromY = -kickY;
     this.triggerShake(0.16, 6.5, kickX, kickY);
     sfx.play('playerHit');
-    this.spawnText(this.px, this.py - 28, `-${finalDmg}`, '#EF4444', finalDmg > this.stats.maxHp * 0.22);
+    this.spawnText(this.px, this.py - 28, `-${finalDmg}`, '#FB7185', finalDmg > this.stats.maxHp * 0.2);
 
     if (attacker && attacker.modifiers.includes('vampiric') && attacker.hp > 0) {
       attacker.hp = Math.min(attacker.maxHp, attacker.hp + Math.round(attacker.maxHp * 0.08));
@@ -2950,7 +3058,11 @@ export class CombatEngine {
         continue;
       }
       if (fx.kind === 'TEXT') {
-        fx.y -= 38 * dt;
+        fx.x += (fx.vx ?? 0) * dt;
+        fx.y += (fx.vy ?? -56) * dt;
+        if (fx.vy !== undefined) {
+          fx.vy += 155 * dt;
+        }
       } else if (fx.kind === 'PARTICLE' && fx.vx !== undefined && fx.vy !== undefined) {
         fx.x += fx.vx * dt;
         fx.y += fx.vy * dt;
@@ -2965,11 +3077,13 @@ export class CombatEngine {
       kind: 'TEXT',
       x,
       y,
+      vx: (Math.random() - 0.5) * (big ? 38 : 26),
+      vy: big ? -104 : -78,
       text,
       color,
       big,
-      life: big ? 0.92 : 0.72,
-      maxLife: big ? 0.92 : 0.72,
+      life: big ? 0.96 : 0.76,
+      maxLife: big ? 0.96 : 0.76,
     });
   }
 
@@ -3327,8 +3441,28 @@ export class CombatEngine {
     }
 
     if (this.playerHitFlash > 0) {
-      ctx.fillStyle = `rgba(185, 28, 28, ${this.playerHitFlash * 0.6})`;
+      const hitAlpha = Math.min(0.58, this.playerHitFlash * 1.9);
+      const hitVig = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.5,
+        Math.min(w, h) * 0.28,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.75
+      );
+      hitVig.addColorStop(0, 'rgba(0,0,0,0)');
+      hitVig.addColorStop(1, `rgba(200, 22, 36, ${hitAlpha})`);
+      ctx.fillStyle = hitVig;
       ctx.fillRect(0, 0, w, h);
+
+      const dirAng = Math.atan2(this.lastHitFromY, this.lastHitFromX);
+      ctx.save();
+      ctx.strokeStyle = `rgba(248, 113, 113, ${hitAlpha * 1.2})`;
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, Math.min(w, h) * 0.16, dirAng - 0.55, dirAng + 0.55);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -3809,16 +3943,25 @@ export class CombatEngine {
         ctx.arc(fx.x, fx.y, (fx.radius ?? 3) * t, 0, Math.PI * 2);
         ctx.fill();
       } else if (fx.kind === 'TEXT' && fx.text) {
+        const age = 1 - t;
+        const pop =
+          age < 0.18
+            ? 1 + Math.sin((age / 0.18) * Math.PI) * (fx.big ? 0.34 : 0.16)
+            : 1;
         ctx.save();
-        ctx.globalAlpha = Math.min(1, t * 1.4);
+        ctx.translate(fx.x, fx.y);
+        ctx.scale(pop, pop);
+        ctx.globalAlpha = Math.min(1, t * 1.5);
         ctx.font = fx.big
-          ? '700 17px "JetBrains Mono", "Noto Sans KR", sans-serif'
-          : '600 13px "JetBrains Mono", "Noto Sans KR", sans-serif';
+          ? '700 19px "JetBrains Mono", "Noto Sans KR", sans-serif'
+          : '600 14px "JetBrains Mono", "Noto Sans KR", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(0,0,0,0.85)';
-        ctx.fillText(fx.text, fx.x + 1, fx.y + 1);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(7, 6, 10, 0.92)';
+        ctx.lineWidth = fx.big ? 4 : 3;
+        ctx.strokeText(fx.text, 0, 0);
         ctx.fillStyle = fx.color;
-        ctx.fillText(fx.text, fx.x, fx.y);
+        ctx.fillText(fx.text, 0, 0);
         ctx.restore();
       }
     }
@@ -3838,27 +3981,7 @@ export class CombatEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (e.repeat && ['Space', 'KeyI', 'KeyP', 'KeyK', 'KeyM', 'Escape', 'KeyF'].includes(e.code)) {
-      return;
-    }
-    if (e.code === 'Escape') {
-      this.callbacks.onToggleOverlay('PAUSE');
-      return;
-    }
-    if (e.code === 'KeyI') {
-      this.callbacks.onToggleOverlay('INVENTORY');
-      return;
-    }
-    if (e.code === 'KeyP') {
-      this.callbacks.onToggleOverlay('PASSIVE');
-      return;
-    }
-    if (e.code === 'KeyK') {
-      this.callbacks.onToggleOverlay('SKILLS');
-      return;
-    }
-    if (e.code === 'KeyM') {
-      this.callbacks.onToggleOverlay('MAP');
+    if (e.repeat && ['Space', 'KeyF'].includes(e.code)) {
       return;
     }
 
@@ -3894,52 +4017,64 @@ export class CombatEngine {
 
   private handleMouseMove = (e: MouseEvent): void => {
     const rect = this.canvas.getBoundingClientRect();
+    this.usingTouchAim = false;
     this.mouseScreenX = e.clientX - rect.left;
     this.mouseScreenY = e.clientY - rect.top;
   };
 
+  private tryInteractAtWorldPoint(wx: number, wy: number): boolean {
+    if (
+      this.portalActive &&
+      Math.hypot(wx - this.portalX, wy - this.portalY) < 62 &&
+      Math.hypot(this.px - this.portalX, this.py - this.portalY) < 200
+    ) {
+      this.completeExplorationStage();
+      return true;
+    }
+    if (
+      this.riftEvent &&
+      this.riftEvent.state === 'IDLE' &&
+      Math.hypot(wx - this.riftEvent.x, wy - this.riftEvent.y) < 54 &&
+      Math.hypot(this.px - this.riftEvent.x, this.py - this.riftEvent.y) < 185
+    ) {
+      this.activateAbyssalRift();
+      return true;
+    }
+    if (
+      this.altarEvent &&
+      !this.altarEvent.used &&
+      Math.hypot(wx - this.altarEvent.x, wy - this.altarEvent.y) < 54 &&
+      Math.hypot(this.px - this.altarEvent.x, this.py - this.altarEvent.y) < 185
+    ) {
+      this.activateBloodAltar();
+      return true;
+    }
+    for (let i = 0; i < this.loots.length; i++) {
+      const l = this.loots[i];
+      if (Math.abs(wx - l.x) < 72 && Math.abs(wy - (l.y - 16)) < 28) {
+        if (Math.hypot(l.x - this.px, l.y - this.py) < 235) {
+          this.collectLootAtIndex(i);
+          return true;
+        }
+        this.warn('아이템에 더 가까이 다가가서 획득하세요', 1.4);
+        return true;
+      }
+    }
+    return false;
+  }
+
   private handleMouseDown = (e: MouseEvent): void => {
     if (this.paused || this.ended) return;
     const rect = this.canvas.getBoundingClientRect();
+    this.usingTouchAim = false;
     this.mouseScreenX = e.clientX - rect.left;
     this.mouseScreenY = e.clientY - rect.top;
 
     if (e.button === 0) {
       const wx = this.camX - rect.width * 0.5 + this.mouseScreenX;
       const wy = this.camY - rect.height * 0.5 + this.mouseScreenY;
-
-      // Click Rift or Altar if close
-      if (
-        this.riftEvent &&
-        this.riftEvent.state === 'IDLE' &&
-        Math.hypot(wx - this.riftEvent.x, wy - this.riftEvent.y) < 42 &&
-        Math.hypot(this.px - this.riftEvent.x, this.py - this.riftEvent.y) < 160
-      ) {
-        this.activateAbyssalRift();
+      if (this.tryInteractAtWorldPoint(wx, wy)) {
         return;
-      }
-      if (
-        this.altarEvent &&
-        !this.altarEvent.used &&
-        Math.hypot(wx - this.altarEvent.x, wy - this.altarEvent.y) < 42 &&
-        Math.hypot(this.px - this.altarEvent.x, this.py - this.altarEvent.y) < 160
-      ) {
-        this.activateBloodAltar();
-        return;
-      }
-
-      // Click ground loot label
-      for (let i = 0; i < this.loots.length; i++) {
-        const l = this.loots[i];
-        if (Math.abs(wx - l.x) < 66 && Math.abs(wy - (l.y - 16)) < 22) {
-          if (Math.hypot(l.x - this.px, l.y - this.py) < 220) {
-            this.collectLootAtIndex(i);
-            return;
-          } else {
-            this.warn('아이템에 더 가까이 다가가서 획득하세요', 1.4);
-            return;
-          }
-        }
       }
       this.mouseDownLeft = true;
       this.castSkill('LMB');
@@ -3954,6 +4089,74 @@ export class CombatEngine {
     if (e.button === 2) this.mouseDownRight = false;
   };
 
+  private handleTouchStart = (e: TouchEvent): void => {
+    if (this.paused || this.ended) return;
+    if (e.cancelable) e.preventDefault();
+    const rect = this.canvas.getBoundingClientRect();
+
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const sx = t.clientX - rect.left;
+      const sy = t.clientY - rect.top;
+      const wx = this.camX - rect.width * 0.5 + sx;
+      const wy = this.camY - rect.height * 0.5 + sy;
+
+      if (this.tryInteractAtWorldPoint(wx, wy)) {
+        continue;
+      }
+
+      if (sx < rect.width * 0.48 && this.canvasMoveTouchId === null) {
+        this.canvasMoveTouchId = t.identifier;
+        this.canvasMoveOriginX = sx;
+        this.canvasMoveOriginY = sy;
+        this.usingTouchAim = true;
+      } else if (this.canvasAttackTouchId === null) {
+        this.canvasAttackTouchId = t.identifier;
+        this.usingTouchAim = false;
+        this.mouseScreenX = sx;
+        this.mouseScreenY = sy;
+        this.mouseDownLeft = true;
+        this.castSkill('LMB');
+      }
+    }
+  };
+
+  private handleTouchMove = (e: TouchEvent): void => {
+    if (this.paused || this.ended) return;
+    if (e.cancelable) e.preventDefault();
+    const rect = this.canvas.getBoundingClientRect();
+
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const sx = t.clientX - rect.left;
+      const sy = t.clientY - rect.top;
+      if (t.identifier === this.canvasMoveTouchId) {
+        const dx = (sx - this.canvasMoveOriginX) / 42;
+        const dy = (sy - this.canvasMoveOriginY) / 42;
+        this.setTouchMoveVector(dx, dy);
+      } else if (t.identifier === this.canvasAttackTouchId) {
+        this.usingTouchAim = false;
+        this.mouseScreenX = sx;
+        this.mouseScreenY = sy;
+      }
+    }
+  };
+
+  private handleTouchEnd = (e: TouchEvent): void => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === this.canvasMoveTouchId) {
+        this.canvasMoveTouchId = null;
+        this.touchMoveX = 0;
+        this.touchMoveY = 0;
+      } else if (t.identifier === this.canvasAttackTouchId) {
+        this.canvasAttackTouchId = null;
+        this.mouseDownLeft = false;
+        this.usingTouchAim = true;
+      }
+    }
+  };
+
   private handleContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
   };
@@ -3962,6 +4165,12 @@ export class CombatEngine {
     this.keys.clear();
     this.mouseDownLeft = false;
     this.mouseDownRight = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.heldSkillLeft = false;
+    this.heldSkillRight = false;
+    this.canvasMoveTouchId = null;
+    this.canvasAttackTouchId = null;
   };
 
   private bindEvents(): void {
@@ -3971,7 +4180,11 @@ export class CombatEngine {
     window.addEventListener('blur', this.handleBlur);
     this.canvas.addEventListener('mousemove', this.handleMouseMove);
     this.canvas.addEventListener('mousedown', this.handleMouseDown);
-    window.addEventListener('mouseup', this.handleMouseUp);
+    this.canvas.addEventListener('mouseup', this.handleMouseUp);
+    this.canvas.addEventListener('touchstart', this.handleTouchStart, { passive: false });
+    this.canvas.addEventListener('touchmove', this.handleTouchMove, { passive: false });
+    this.canvas.addEventListener('touchend', this.handleTouchEnd);
+    this.canvas.addEventListener('touchcancel', this.handleTouchEnd);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
   }
 
@@ -3982,7 +4195,11 @@ export class CombatEngine {
     window.removeEventListener('blur', this.handleBlur);
     this.canvas.removeEventListener('mousemove', this.handleMouseMove);
     this.canvas.removeEventListener('mousedown', this.handleMouseDown);
-    window.removeEventListener('mouseup', this.handleMouseUp);
+    this.canvas.removeEventListener('mouseup', this.handleMouseUp);
+    this.canvas.removeEventListener('touchstart', this.handleTouchStart);
+    this.canvas.removeEventListener('touchmove', this.handleTouchMove);
+    this.canvas.removeEventListener('touchend', this.handleTouchEnd);
+    this.canvas.removeEventListener('touchcancel', this.handleTouchEnd);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
   }
 }

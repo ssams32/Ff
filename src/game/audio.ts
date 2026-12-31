@@ -23,14 +23,42 @@ type SfxName =
   | 'corruptSuccess'
   | 'corruptBrick'
   | 'death'
-  | 'victory';
+  | 'victory'
+  | 'bellToll';
+
+export type CampBgmMode = 'OFF' | 'NORMAL' | 'CONFLICT';
+
+const MUTE_STORAGE_KEY = 'ashen_covenant_muted_v1';
+
+function loadSavedMuteState(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(MUTE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistMuteState(muted: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(MUTE_STORAGE_KEY, muted ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 class DarkFantasyAudio {
   private ctx: AudioContext | null = null;
   private masterFilter: BiquadFilterNode | null = null;
-  private muted = false;
+  private muted = loadSavedMuteState();
   private lowHpActive = false;
   private lastPlayed: Record<string, number> = {};
+  private campBgmMode: CampBgmMode = 'OFF';
+  private activeCampNodes: {
+    stop: () => void;
+  } | null = null;
+  private anvilTimerId: ReturnType<typeof setTimeout> | null = null;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -59,10 +87,182 @@ class DarkFantasyAudio {
 
   public setMuted(m: boolean): void {
     this.muted = m;
+    persistMuteState(m);
+    if (m) {
+      this.setLowHpFilter(false);
+      this.teardownCampNodes();
+    } else if (this.campBgmMode !== 'OFF') {
+      this.mountCampNodes(this.campBgmMode);
+    }
+  }
+
+  public getCampBgmMode(): CampBgmMode {
+    return this.campBgmMode;
+  }
+
+  public setCampBgm(mode: CampBgmMode): void {
+    if (this.campBgmMode === mode && (mode === 'OFF' || this.activeCampNodes || this.muted)) {
+      return;
+    }
+    this.campBgmMode = mode;
+    this.teardownCampNodes();
+    if (mode !== 'OFF' && !this.muted) {
+      this.mountCampNodes(mode);
+    }
+  }
+
+  private teardownCampNodes(): void {
+    if (this.anvilTimerId !== null) {
+      clearTimeout(this.anvilTimerId);
+      this.anvilTimerId = null;
+    }
+    if (this.activeCampNodes) {
+      this.activeCampNodes.stop();
+      this.activeCampNodes = null;
+    }
+  }
+
+  private playAnvilStrike(): void {
+    if (this.muted || this.campBgmMode !== 'CONFLICT') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const dest = this.masterFilter ?? ctx.destination;
+
+    const strike = (f0: number, f1: number, dur: number, type: OscillatorType, vol: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(vol, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    };
+
+    strike(142, 52, 0.09, 'triangle', 0.055);
+    strike(685, 662, 0.34, 'triangle', 0.036);
+    strike(1540, 1495, 0.26, 'sine', 0.024);
+    strike(2420, 2310, 0.18, 'sine', 0.012);
+  }
+
+  private scheduleNextAnvilStrike(): void {
+    if (this.anvilTimerId !== null) clearTimeout(this.anvilTimerId);
+    if (this.campBgmMode !== 'CONFLICT' || this.muted) return;
+    const delayMs = 2300 + Math.floor(Math.random() * 1100);
+    this.anvilTimerId = setTimeout(() => {
+      this.playAnvilStrike();
+      this.scheduleNextAnvilStrike();
+    }, delayMs);
+  }
+
+  private mountCampNodes(mode: Exclude<CampBgmMode, 'OFF'>): void {
+    if (typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const dest = this.masterFilter ?? ctx.destination;
+    const sampleRate = ctx.sampleRate;
+    const bufferLen = sampleRate * 4;
+    const noiseBuffer = ctx.createBuffer(1, bufferLen, sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < bufferLen; i++) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.03 * white) / 1.03;
+      data[i] = lastOut * 2.8;
+    }
+
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = noiseBuffer;
+    windSrc.loop = true;
+
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = mode === 'CONFLICT' ? 390 : 280;
+    windFilter.Q.value = mode === 'CONFLICT' ? 2.6 : 1.6;
+
+    const windLfo = ctx.createOscillator();
+    const windLfoGain = ctx.createGain();
+    windLfo.type = 'sine';
+    windLfo.frequency.value = mode === 'CONFLICT' ? 0.19 : 0.11;
+    windLfoGain.gain.value = mode === 'CONFLICT' ? 145 : 75;
+    windLfo.connect(windLfoGain);
+    windLfoGain.connect(windFilter.frequency);
+
+    const windGain = ctx.createGain();
+    const now = ctx.currentTime;
+    windGain.gain.setValueAtTime(0.0001, now);
+    windGain.gain.linearRampToValueAtTime(mode === 'CONFLICT' ? 0.055 : 0.022, now + 0.9);
+
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(dest);
+    windSrc.start(now);
+    windLfo.start(now);
+
+    const extraOscs: OscillatorNode[] = [];
+    const extraGains: GainNode[] = [];
+
+    if (mode === 'NORMAL') {
+      const droneFilter = ctx.createBiquadFilter();
+      droneFilter.type = 'lowpass';
+      droneFilter.frequency.value = 310;
+      droneFilter.connect(dest);
+
+      for (const [freq, vol] of [
+        [73.42, 0.022],
+        [110.0, 0.016],
+        [146.83, 0.009],
+      ] as const) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(vol, now + 1.4);
+        osc.connect(g);
+        g.connect(droneFilter);
+        osc.start(now);
+        extraOscs.push(osc);
+        extraGains.push(g);
+      }
+    } else {
+      this.scheduleNextAnvilStrike();
+    }
+
+    this.activeCampNodes = {
+      stop: () => {
+        try {
+          const t = ctx.currentTime;
+          windGain.gain.cancelScheduledValues(t);
+          windGain.gain.setTargetAtTime(0.0001, t, 0.08);
+          extraGains.forEach((g) => {
+            g.gain.cancelScheduledValues(t);
+            g.gain.setTargetAtTime(0.0001, t, 0.08);
+          });
+          setTimeout(() => {
+            try {
+              windSrc.stop();
+              windLfo.stop();
+              extraOscs.forEach((o) => o.stop());
+            } catch {
+              // Already stopped
+            }
+          }, 260);
+        } catch {
+          // Context closed
+        }
+      },
+    };
   }
 
   public toggleMute(): boolean {
-    this.muted = !this.muted;
+    this.setMuted(!this.muted);
     return this.muted;
   }
 
@@ -231,6 +431,11 @@ class DarkFantasyAudio {
         tone(369.9, 369.9, 0.24, 'triangle', 0.09, 0.1, true);
         tone(440.0, 440.0, 0.28, 'triangle', 0.09, 0.2, true);
         tone(587.3, 587.3, 0.55, 'sine', 0.11, 0.3, true);
+        break;
+      case 'bellToll':
+        tone(220.0, 218.5, 1.8, 'sine', 0.13, 0, true);
+        tone(440.0, 437.0, 1.4, 'triangle', 0.07, 0.01, true);
+        tone(659.25, 654.0, 1.1, 'sine', 0.045, 0.02, true);
         break;
     }
   }

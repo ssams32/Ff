@@ -13,8 +13,9 @@ import {
   createStarterWeapon,
   mergeStatBonus,
 } from './data/items';
+import { STAGE_ORDER } from './data/acts';
 import { PASSIVE_NODE_MAP } from './data/passiveTree';
-import { DEFAULT_SKILL_LOADOUT, DEFAULT_SKILL_SUPPORTS } from './data/skills';
+import { DEFAULT_SKILL_LOADOUT, DEFAULT_SKILL_SUPPORTS, SKILLS } from './data/skills';
 
 const STORAGE_KEY = 'ashen_covenant_save_v1';
 const CODEX_STORAGE_KEY = 'ashen_covenant_codex_v1';
@@ -170,15 +171,15 @@ export function computeDerivedStats(
     ? 20
     : 0;
 
-  const baseHp = 95 + (profile.level - 1) * 14 + (sum.maxHp ?? 0);
+  const baseHp = 108 + (profile.level - 1) * 15 + (sum.maxHp ?? 0);
   const maxHp = Math.max(45, Math.round(baseHp * (1 + (sum.maxHpPct ?? 0) / 100)));
 
   const maxMana = keystones.bloodMagic
     ? 0
-    : Math.max(30, Math.round(55 + (profile.level - 1) * 5 + (sum.maxMana ?? 0)));
+    : Math.max(30, Math.round(58 + (profile.level - 1) * 5 + (sum.maxMana ?? 0)));
 
-  const hpRegen = Number((1.4 + (sum.hpRegen ?? 0)).toFixed(1));
-  const manaRegen = Number((5.2 + (sum.manaRegen ?? 0)).toFixed(1));
+  const hpRegen = Number((2.0 + (sum.hpRegen ?? 0)).toFixed(1));
+  const manaRegen = Number((6.0 + (sum.manaRegen ?? 0)).toFixed(1));
 
   const flatDamage = 8 + (profile.level - 1) * 1.4 + (sum.physDamage ?? 0) + (sum.elemDamage ?? 0);
   const dmgMult = 1 + ((sum.damagePct ?? 0) + legacyDamageBonusPct) / 100;
@@ -375,14 +376,60 @@ export function loadProfile(): PlayerProfile | null {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
-    if (!parsed || typeof parsed.level !== 'number' || !parsed.equipment || !parsed.progress) {
+    if (
+      !parsed ||
+      typeof parsed.level !== 'number' ||
+      !Number.isFinite(parsed.level) ||
+      !parsed.equipment ||
+      !parsed.progress
+    ) {
       return null;
     }
     const starter = createStarterProfile();
     const chaos = parsed.currencies?.chaosShards ?? parsed.chaosShards ?? 2;
+    const rawNodes = Array.isArray(parsed.unlockedNodes)
+      ? parsed.unlockedNodes.filter((id): id is string => typeof id === 'string' && Boolean(PASSIVE_NODE_MAP[id]))
+      : [];
+    const unlockedNodes = rawNodes.includes('origin') ? rawNodes : ['origin', ...rawNodes];
+
+    const clampedAct =
+      typeof parsed.currentAct === 'number' && Number.isFinite(parsed.currentAct)
+        ? Math.max(1, Math.min(10, Math.round(parsed.currentAct)))
+        : 1;
+    const validStage =
+      parsed.currentStage && STAGE_ORDER.includes(parsed.currentStage)
+        ? parsed.currentStage
+        : 'OUTSKIRTS';
+    const highestAct =
+      typeof parsed.progress.highestActUnlocked === 'number' &&
+      Number.isFinite(parsed.progress.highestActUnlocked)
+        ? Math.max(1, Math.min(10, Math.round(parsed.progress.highestActUnlocked)))
+        : 1;
+
+    const validFlasks =
+      Array.isArray(parsed.flasks) && parsed.flasks.length === 4
+        ? parsed.flasks
+        : createFlasksForAct(Math.max(1, Math.min(10, highestAct)));
+
+    const sanitizeSkill = (slot: keyof typeof DEFAULT_SKILL_LOADOUT) => {
+      const candidate = parsed.skillLoadout?.[slot];
+      return candidate && SKILLS[candidate] ? candidate : DEFAULT_SKILL_LOADOUT[slot];
+    };
+
     return {
       ...starter,
       ...parsed,
+      level: Math.max(1, Math.min(100, Math.round(parsed.level))),
+      xp: typeof parsed.xp === 'number' && Number.isFinite(parsed.xp) ? Math.max(0, Math.round(parsed.xp)) : 0,
+      passivePoints:
+        typeof parsed.passivePoints === 'number' && Number.isFinite(parsed.passivePoints)
+          ? Math.max(0, Math.round(parsed.passivePoints))
+          : starter.passivePoints,
+      unlockedNodes,
+      gold:
+        typeof parsed.gold === 'number' && Number.isFinite(parsed.gold)
+          ? Math.max(0, Math.round(parsed.gold))
+          : starter.gold,
       currencies: {
         transmuteShards: parsed.currencies?.transmuteShards ?? 3,
         regalShards: parsed.currencies?.regalShards ?? 1,
@@ -390,17 +437,39 @@ export function loadProfile(): PlayerProfile | null {
         bloodRelics: parsed.currencies?.bloodRelics ?? 1,
       },
       chaosShards: chaos,
-      waystones: Array.isArray(parsed.waystones) ? parsed.waystones : [],
-      skillSupports: {
-        LMB: parsed.skillSupports?.LMB ?? [...DEFAULT_SKILL_SUPPORTS.LMB],
-        RMB: parsed.skillSupports?.RMB ?? [...DEFAULT_SKILL_SUPPORTS.RMB],
-        Q: parsed.skillSupports?.Q ?? [...DEFAULT_SKILL_SUPPORTS.Q],
-        E: parsed.skillSupports?.E ?? [...DEFAULT_SKILL_SUPPORTS.E],
-        R: parsed.skillSupports?.R ?? [...DEFAULT_SKILL_SUPPORTS.R],
+      equipment: {
+        weapon: parsed.equipment.weapon ?? null,
+        helm: parsed.equipment.helm ?? null,
+        armor: parsed.equipment.armor ?? null,
+        gloves: parsed.equipment.gloves ?? null,
+        boots: parsed.equipment.boots ?? null,
+        ring: parsed.equipment.ring ?? null,
+        amulet: parsed.equipment.amulet ?? null,
       },
+      inventory: Array.isArray(parsed.inventory) ? parsed.inventory.slice(0, 28) : [],
+      waystones: Array.isArray(parsed.waystones) ? parsed.waystones : [],
+      flasks: validFlasks,
+      skillLoadout: {
+        LMB: sanitizeSkill('LMB'),
+        RMB: sanitizeSkill('RMB'),
+        Q: sanitizeSkill('Q'),
+        E: sanitizeSkill('E'),
+        R: sanitizeSkill('R'),
+      },
+      skillSupports: {
+        LMB: Array.isArray(parsed.skillSupports?.LMB) ? parsed.skillSupports.LMB : [...DEFAULT_SKILL_SUPPORTS.LMB],
+        RMB: Array.isArray(parsed.skillSupports?.RMB) ? parsed.skillSupports.RMB : [...DEFAULT_SKILL_SUPPORTS.RMB],
+        Q: Array.isArray(parsed.skillSupports?.Q) ? parsed.skillSupports.Q : [...DEFAULT_SKILL_SUPPORTS.Q],
+        E: Array.isArray(parsed.skillSupports?.E) ? parsed.skillSupports.E : [...DEFAULT_SKILL_SUPPORTS.E],
+        R: Array.isArray(parsed.skillSupports?.R) ? parsed.skillSupports.R : [...DEFAULT_SKILL_SUPPORTS.R],
+      },
+      currentAct: Math.min(clampedAct, highestAct),
+      currentStage: validStage,
       progress: {
         ...starter.progress,
         ...parsed.progress,
+        highestActUnlocked: highestAct,
+        clearedStages: Array.isArray(parsed.progress.clearedStages) ? parsed.progress.clearedStages : [],
         reliquaryUnlocked:
           parsed.progress.reliquaryUnlocked ??
           (parsed.progress.clearedStages?.includes('10:ACT_BOSS') || false),

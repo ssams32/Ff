@@ -98,7 +98,7 @@ export const PassiveTreeModal: React.FC<PassiveTreeModalProps> = ({
         {/* Interactive Constellation Graph + Inspector */}
         <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
           {/* SVG Graph Canvas */}
-          <div className="flex-1 relative overflow-auto bg-[#0A080E] flex items-center justify-center p-2">
+          <div className="flex-1 min-h-[260px] relative overflow-auto bg-[#0A080E] flex items-center justify-center p-2">
             <svg
               viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
               className="w-full h-full max-h-[760px] select-none"
@@ -177,8 +177,11 @@ export const PassiveTreeModal: React.FC<PassiveTreeModalProps> = ({
                     key={node.id}
                     transform={`translate(${CENTER_X + node.x}, ${CENTER_Y + node.y})`}
                     onMouseEnter={() => setHovered(node)}
-                    onClick={() => canClick && onUnlockNode(node.id)}
-                    style={{ cursor: canClick ? 'pointer' : 'default' }}
+                    onClick={() => {
+                      setHovered(node);
+                      if (canClick) onUnlockNode(node.id);
+                    }}
+                    style={{ cursor: 'pointer' }}
                   >
                     {canClick && (
                       <circle
@@ -226,7 +229,7 @@ export const PassiveTreeModal: React.FC<PassiveTreeModalProps> = ({
           </div>
 
           {/* Right Node Inspector */}
-          <div className="w-full lg:w-80 border-t lg:border-t-0 lg:border-l border-[#2E2836] bg-[#131018] p-5 flex flex-col justify-between gap-4">
+          <div className="w-full lg:w-80 max-h-[38vh] lg:max-h-none overflow-y-auto border-t lg:border-t-0 lg:border-l border-[#2E2836] bg-[#131018] p-5 flex flex-col justify-between gap-4">
             {hovered ? (
               <div className="space-y-4">
                 <div>

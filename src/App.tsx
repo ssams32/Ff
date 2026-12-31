@@ -21,11 +21,11 @@ import {
   WaystoneItem,
 } from './game/types';
 import {
-  STAGE_ORDER,
   getActById,
   getStageKey,
   getStageQuota,
 } from './game/data/acts';
+import { getBossDefeatLines, getBossEncounterLine } from './game/data/story';
 import {
   BenchCraftOptionId,
   benchCraftItem,
@@ -50,6 +50,7 @@ import {
   saveCodex,
   saveProfile,
 } from './game/progression';
+import { getNextCampaignDestination } from './game/combatMath';
 import { CombatEngine } from './game/engine/CombatEngine';
 import { sfx } from './game/audio';
 import { TitleScreen } from './components/TitleScreen';
@@ -61,11 +62,15 @@ import { SkillLoadoutModal } from './components/SkillLoadoutModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { CodexModal } from './components/CodexModal';
 import { ReliquaryModal } from './components/ReliquaryModal';
+import { ControlsModal, TouchPadMode } from './components/ControlsModal';
 import {
   DeathOverlay,
   PauseOverlay,
   StageVictoryOverlay,
 } from './components/CombatOverlays';
+import { ActIntroCard } from './components/ActIntroCard';
+import { BossDialogueOverlay, BossDialogueState } from './components/BossDialogueOverlay';
+import { EndingOverlay } from './components/EndingOverlay';
 
 type ActiveOverlay =
   | 'NONE'
@@ -75,7 +80,29 @@ type ActiveOverlay =
   | 'MAP'
   | 'CODEX'
   | 'RELIQUARY'
+  | 'CONTROLS'
   | 'PAUSE';
+
+const TOUCH_MODE_STORAGE_KEY = 'ashen_covenant_touch_v1';
+
+function loadTouchPadMode(): TouchPadMode {
+  try {
+    const v = localStorage.getItem(TOUCH_MODE_STORAGE_KEY);
+    if (v === 'ON' || v === 'OFF' || v === 'AUTO') return v;
+    return 'AUTO';
+  } catch {
+    return 'AUTO';
+  }
+}
+
+function detectTouchOrMobileViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  const narrow = window.innerWidth < 768;
+  return coarse || hasTouch || narrow;
+}
 
 const INITIAL_HUD: HudSnapshot = {
   hp: 100,
@@ -168,7 +195,11 @@ export default function App() {
   const [deathSummary, setDeathSummary] = useState<DeathSummary | null>(null);
   const [victorySummary, setVictorySummary] = useState<StageVictorySummary | null>(null);
   const [levelUpBanner, setLevelUpBanner] = useState<number | null>(null);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(() => sfx.isMuted());
+  const [touchPadMode, setTouchPadMode] = useState<TouchPadMode>(() => loadTouchPadMode());
+  const [isAutoTouch, setIsAutoTouch] = useState<boolean>(() => detectTouchOrMobileViewport());
+  const [actIntroActId, setActIntroActId] = useState<number | null>(null);
+  const [bossDialogue, setBossDialogue] = useState<BossDialogueState | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<CombatEngine | null>(null);
@@ -176,12 +207,59 @@ export default function App() {
   profileRef.current = profile;
   const activeWaystoneRef = useRef<WaystoneItem | null>(activeWaystone);
   activeWaystoneRef.current = activeWaystone;
+  const overlayRef = useRef<ActiveOverlay>(overlay);
+  overlayRef.current = overlay;
+  const actIntroActIdRef = useRef<number | null>(actIntroActId);
+  actIntroActIdRef.current = actIntroActId;
+  const lastIntroShownActRef = useRef<number | null>(null);
+  const bossDialogueSeqRef = useRef(0);
+  const bossDialogueTimerRef = useRef<number | null>(null);
+  const shownEncounterSessionRef = useRef<number>(-1);
+
+  const triggerBossDialogue = useCallback(
+    (payload: Omit<BossDialogueState, 'id'>, durationMs = 5200) => {
+      if (bossDialogueTimerRef.current !== null) {
+        window.clearTimeout(bossDialogueTimerRef.current);
+      }
+      bossDialogueSeqRef.current += 1;
+      const nextId = bossDialogueSeqRef.current;
+      setBossDialogue({ ...payload, id: nextId });
+      bossDialogueTimerRef.current = window.setTimeout(() => {
+        setBossDialogue((cur) => (cur?.id === nextId ? null : cur));
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (bossDialogueTimerRef.current !== null) {
+        window.clearTimeout(bossDialogueTimerRef.current);
+      }
+    };
+  }, []);
 
   const stats = useMemo(() => computeDerivedStats(profile, codex), [profile, codex]);
   const statsRef = useRef(stats);
   statsRef.current = stats;
 
-  // Auto-save profile whenever it changes outside title menu
+  useEffect(() => {
+    const syncViewport = () => setIsAutoTouch(detectTouchOrMobileViewport());
+    window.addEventListener('resize', syncViewport);
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
+
+  const handleChangeTouchPadMode = useCallback((mode: TouchPadMode) => {
+    setTouchPadMode(mode);
+    try {
+      localStorage.setItem(TOUCH_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const showTouchPad = touchPadMode === 'ON' || (touchPadMode === 'AUTO' && isAutoTouch);
+
   useEffect(() => {
     if (phase !== 'TITLE_MENU') {
       saveProfile(profile);
@@ -189,7 +267,6 @@ export default function App() {
     }
   }, [profile, phase]);
 
-  // Persist account-wide Codex whenever it changes
   useEffect(() => {
     saveCodex(codex);
   }, [codex]);
@@ -210,7 +287,6 @@ export default function App() {
     );
   }, []);
 
-  // Sync live derived stats, skill loadout & support runes into active CombatEngine
   useEffect(() => {
     if (engineRef.current && phase === 'PLAYING') {
       engineRef.current.updateStatsAndLoadout(
@@ -222,27 +298,73 @@ export default function App() {
     }
   }, [stats, profile.skillLoadout, profile.skillSupports, profile.flasks, phase]);
 
-  // Pause CombatEngine whenever an overlay modal is open
   useEffect(() => {
     if (engineRef.current) {
-      engineRef.current.setPaused(overlay !== 'NONE' || phase !== 'PLAYING');
+      engineRef.current.setPaused(
+        overlay !== 'NONE' || actIntroActId !== null || phase !== 'PLAYING'
+      );
     }
-  }, [overlay, phase]);
+  }, [overlay, actIntroActId, phase]);
 
-  // Global hotkeys in SAFE_CAMP and C-key Codex shortcut in PLAYING
+  useEffect(() => {
+    if (phase !== 'PLAYING' || actIntroActId !== null) return;
+    if (shownEncounterSessionRef.current === combatSessionId) return;
+    const ws = activeWaystone;
+    const stage: ActStageType = ws ? 'ACT_BOSS' : profile.currentStage;
+    if (stage !== 'MID_BOSS' && stage !== 'ACT_BOSS') return;
+    shownEncounterSessionRef.current = combatSessionId;
+    const act = getActById(ws ? ws.actId : profile.currentAct);
+    const def = stage === 'MID_BOSS' ? act.midBoss : act.actBoss;
+    triggerBossDialogue(
+      {
+        kind: 'ENCOUNTER',
+        speakerName: ws ? `우버 ${def.name}` : def.name,
+        speakerTitle: def.title,
+        line: getBossEncounterLine(act.id, stage),
+      },
+      5200
+    );
+  }, [
+    phase,
+    actIntroActId,
+    combatSessionId,
+    activeWaystone,
+    profile.currentAct,
+    profile.currentStage,
+    triggerBossDialogue,
+  ]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (phase === 'SAFE_CAMP') {
-        if (e.code === 'Escape') setOverlay('NONE');
-        else if (e.code === 'KeyI') setOverlay((o) => (o === 'INVENTORY' ? 'NONE' : 'INVENTORY'));
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+
+      if (e.code === 'Escape') {
+        if (phase === 'PLAYING') {
+          setOverlay((cur) => (cur !== 'NONE' ? 'NONE' : 'PAUSE'));
+        } else {
+          setOverlay('NONE');
+        }
+        return;
+      }
+
+      if (e.code === 'KeyH') {
+        setOverlay((cur) => (cur === 'CONTROLS' ? 'NONE' : 'CONTROLS'));
+        return;
+      }
+
+      if (phase === 'SAFE_CAMP' || phase === 'PLAYING') {
+        if (e.code === 'KeyI') setOverlay((o) => (o === 'INVENTORY' ? 'NONE' : 'INVENTORY'));
         else if (e.code === 'KeyP') setOverlay((o) => (o === 'PASSIVE' ? 'NONE' : 'PASSIVE'));
         else if (e.code === 'KeyK') setOverlay((o) => (o === 'SKILLS' ? 'NONE' : 'SKILLS'));
         else if (e.code === 'KeyM') setOverlay((o) => (o === 'MAP' ? 'NONE' : 'MAP'));
         else if (e.code === 'KeyC') setOverlay((o) => (o === 'CODEX' ? 'NONE' : 'CODEX'));
-      } else if (phase === 'PLAYING') {
-        if (e.code === 'KeyC') {
-          setOverlay((o) => (o === 'CODEX' ? 'NONE' : 'CODEX'));
-        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -262,7 +384,6 @@ export default function App() {
     }, 3200);
   }, []);
 
-  // Mount & run CombatEngine when entering PLAYING phase
   useEffect(() => {
     if (phase !== 'PLAYING') {
       sfx.setLowHpFilter(false);
@@ -349,6 +470,18 @@ export default function App() {
               prev.bossesSlain + (tier === 'MID_BOSS' || tier === 'ACT_BOSS' ? 1 : 0),
           }));
         },
+        onBossDefeated: ({ actId, tier, bossName }) => {
+          const { lastWords, exileLine } = getBossDefeatLines(actId, tier);
+          triggerBossDialogue(
+            {
+              kind: 'DEFEAT',
+              speakerName: bossName,
+              line: lastWords,
+              exileLine,
+            },
+            5600
+          );
+        },
         onFlaskChargesSync: (charges) => {
           setProfile((prev) => ({
             ...prev,
@@ -357,9 +490,6 @@ export default function App() {
               currentCharges: charges[i] ?? f.currentCharges,
             })),
           }));
-        },
-        onToggleOverlay: (panel) => {
-          setOverlay((cur) => (cur === panel ? 'NONE' : panel));
         },
         onPlayerDeath: (rawSummary) => {
           sfx.setLowHpFilter(false);
@@ -388,10 +518,13 @@ export default function App() {
           const cur = profileRef.current;
           const runWs = activeWaystoneRef.current;
 
-          // Endgame Waystone victory flow
           if (runWs) {
             const act = getActById(runWs.actId);
-            const adjustedXp = computeAdjustedXp(xpBonus, cur.level, act.recommendedLevel + runWs.tier);
+            const adjustedXp = computeAdjustedXp(
+              xpBonus,
+              cur.level,
+              act.recommendedLevel + runWs.tier
+            );
             const { updated: xpProfile, leveledUp, newLevel } = grantPlayerXp(cur, adjustedXp);
             if (leveledUp) showLevelUpToast(newLevel);
 
@@ -420,9 +553,10 @@ export default function App() {
             return;
           }
 
-          // Standard 10-Act Campaign victory flow
-          const act = getActById(cur.currentAct);
-          const stageKey = getStageKey(cur.currentAct, cur.currentStage);
+          const clearedActId = cur.currentAct;
+          const clearedStage = cur.currentStage;
+          const act = getActById(clearedActId);
+          const stageKey = getStageKey(clearedActId, clearedStage);
           const alreadyCleared = cur.progress.clearedStages.includes(stageKey);
           const nextCleared = alreadyCleared
             ? cur.progress.clearedStages
@@ -437,26 +571,27 @@ export default function App() {
           let reliquaryNewlyUnlocked = false;
           let bonusWaystones = cur.waystones;
 
-          if (cur.currentStage === 'ACT_BOSS') {
-            if (cur.currentAct < 10 && highestAct < cur.currentAct + 1) {
-              highestAct = cur.currentAct + 1;
+          if (clearedStage === 'ACT_BOSS') {
+            if (clearedActId < 10 && highestAct < clearedActId + 1) {
+              highestAct = clearedActId + 1;
               nextActUnlocked = highestAct;
             }
-            if (cur.currentAct === 5 && !act5CurseActive && act.curseAfterClear) {
+            if (clearedActId === 5 && !act5CurseActive && act.curseAfterClear) {
               act5CurseActive = true;
               curseTriggered = act.curseAfterClear;
             }
-            if (cur.currentAct === 9 && !act9CurseActive && act.curseAfterClear) {
+            if (clearedActId === 9 && !act9CurseActive && act.curseAfterClear) {
               act9CurseActive = true;
               curseTriggered = act.curseAfterClear;
             }
-            if (cur.currentAct === 10 && !reliquaryUnlocked) {
+            if (clearedActId === 10 && !reliquaryUnlocked) {
               reliquaryUnlocked = true;
               reliquaryNewlyUnlocked = true;
               bonusWaystones = [generateWaystone(1), ...cur.waystones];
             }
           }
 
+          const nextDestination = getNextCampaignDestination(clearedActId, clearedStage);
           const adjustedXp = computeAdjustedXp(xpBonus, cur.level, act.recommendedLevel);
           const { updated: xpProfile, leveledUp, newLevel } = grantPlayerXp(cur, adjustedXp);
           if (leveledUp) showLevelUpToast(newLevel);
@@ -465,6 +600,8 @@ export default function App() {
             ...xpProfile,
             gold: xpProfile.gold + goldBonus,
             waystones: bonusWaystones,
+            currentAct: nextDestination.actId,
+            currentStage: nextDestination.stage,
             progress: {
               highestActUnlocked: highestAct,
               clearedStages: nextCleared,
@@ -475,14 +612,14 @@ export default function App() {
           });
 
           setVictorySummary({
-            actId: cur.currentAct,
-            stage: cur.currentStage,
+            actId: clearedActId,
+            stage: clearedStage,
             bossName,
             xpGained: adjustedXp,
             goldGained: goldBonus,
             nextActUnlocked,
             curseTriggered,
-            campaignComplete: cur.currentAct === 10 && cur.currentStage === 'ACT_BOSS',
+            campaignComplete: clearedActId === 10 && clearedStage === 'ACT_BOSS',
             reliquaryNewlyUnlocked,
           });
           setOverlay('NONE');
@@ -493,6 +630,7 @@ export default function App() {
     );
 
     engineRef.current = engine;
+    engine.setPaused(overlayRef.current !== 'NONE' || actIntroActIdRef.current !== null);
     engine.start();
 
     return () => {
@@ -500,9 +638,14 @@ export default function App() {
       engine.destroy();
       engineRef.current = null;
     };
-  }, [phase, combatSessionId, showLevelUpToast, recordCodexUnique, recordCodexBoss]);
-
-  // ==================== NAVIGATION & DEPLOY ACTIONS ====================
+  }, [
+    phase,
+    combatSessionId,
+    showLevelUpToast,
+    recordCodexUnique,
+    recordCodexBoss,
+    triggerBossDialogue,
+  ]);
 
   const startNewGame = () => {
     clearSavedProfile();
@@ -511,6 +654,9 @@ export default function App() {
     setProfile(fresh);
     setSavedSnapshot(fresh);
     setActiveWaystone(null);
+    lastIntroShownActRef.current = null;
+    setActIntroActId(null);
+    setBossDialogue(null);
     setOverlay('NONE');
     setPhase('SAFE_CAMP');
   };
@@ -519,21 +665,39 @@ export default function App() {
     const loaded = loadProfile() ?? profile;
     setProfile(loaded);
     setActiveWaystone(null);
+    lastIntroShownActRef.current = null;
+    setActIntroActId(null);
+    setBossDialogue(null);
     setOverlay('NONE');
     setPhase('SAFE_CAMP');
   };
 
-  const deployToCombat = (targetAct?: number, targetStage?: ActStageType) => {
+  const deployToCombat = (
+    targetAct?: number,
+    targetStage?: ActStageType,
+    options?: { skipIntro?: boolean }
+  ) => {
     setActiveWaystone(null);
     activeWaystoneRef.current = null;
+    const actId = targetAct ?? profileRef.current.currentAct;
+    const st = targetStage ?? profileRef.current.currentStage;
+    const shouldShowIntro =
+      !options?.skipIntro && (st === 'OUTSKIRTS' || lastIntroShownActRef.current !== actId);
+    if (shouldShowIntro) {
+      lastIntroShownActRef.current = actId;
+      actIntroActIdRef.current = actId;
+      setActIntroActId(actId);
+    } else {
+      actIntroActIdRef.current = null;
+      setActIntroActId(null);
+    }
+    setBossDialogue(null);
     setProfile((prev) => ({
       ...prev,
       currentAct: targetAct ?? prev.currentAct,
       currentStage: targetStage ?? prev.currentStage,
       flasks: prev.flasks.map((f) => ({ ...f, currentCharges: f.maxCharges })),
     }));
-    const actId = targetAct ?? profile.currentAct;
-    const st = targetStage ?? profile.currentStage;
     setHud({ ...INITIAL_HUD, quotaInStage: getStageQuota(actId, st) });
     setDeathSummary(null);
     setVictorySummary(null);
@@ -550,6 +714,9 @@ export default function App() {
     }));
     setActiveWaystone(waystone);
     activeWaystoneRef.current = waystone;
+    actIntroActIdRef.current = null;
+    setActIntroActId(null);
+    setBossDialogue(null);
     setHud({ ...INITIAL_HUD, quotaInStage: 1 });
     setDeathSummary(null);
     setVictorySummary(null);
@@ -578,6 +745,9 @@ export default function App() {
   const returnToCamp = () => {
     setActiveWaystone(null);
     activeWaystoneRef.current = null;
+    actIntroActIdRef.current = null;
+    setActIntroActId(null);
+    setBossDialogue(null);
     setProfile((prev) => ({
       ...prev,
       flasks: prev.flasks.map((f) => ({ ...f, currentCharges: f.maxCharges })),
@@ -589,17 +759,17 @@ export default function App() {
   };
 
   const advanceToNextStage = () => {
-    const idx = STAGE_ORDER.indexOf(profile.currentStage);
-    if (idx < STAGE_ORDER.length - 1) {
-      deployToCombat(profile.currentAct, STAGE_ORDER[idx + 1]);
-    } else if (profile.currentAct < 10) {
-      deployToCombat(profile.currentAct + 1, 'OUTSKIRTS');
-    } else {
-      returnToCamp();
+    if (victorySummary && !victorySummary.waystoneName) {
+      const nextDest = getNextCampaignDestination(victorySummary.actId, victorySummary.stage);
+      if (nextDest.isCampaignEnd) {
+        returnToCamp();
+      } else {
+        deployToCombat(nextDest.actId, nextDest.stage);
+      }
+      return;
     }
+    returnToCamp();
   };
-
-  // ==================== EQUIPMENT & 4-TIER CRAFTING ACTIONS ====================
 
   const handleEquip = (itemId: string) => {
     setProfile((prev) => {
@@ -783,8 +953,6 @@ export default function App() {
     return { outcome: res.outcome, message: res.message };
   };
 
-  // ==================== PASSIVE TREE, SKILLS & FLASKS ====================
-
   const handleUnlockNode = (nodeId: string) => {
     setProfile((prev) => {
       if (prev.passivePoints <= 0) return prev;
@@ -862,8 +1030,7 @@ export default function App() {
   const activeAct = getActById(activeWaystone ? activeWaystone.actId : profile.currentAct);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0B0A0D] text-[#E6E0D4]">
-      {/* TITLE SCREEN */}
+    <div className="relative h-screen h-[100dvh] w-screen overflow-hidden overscroll-none bg-[#0B0A0D] text-[#E6E0D4]">
       {phase === 'TITLE_MENU' && (
         <TitleScreen
           savedProfile={savedSnapshot}
@@ -871,10 +1038,10 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onContinue={continueSavedGame}
           onNewGame={startNewGame}
+          onOpenControls={() => setOverlay('CONTROLS')}
         />
       )}
 
-      {/* SAFE CAMP / WAYPOINT */}
       {phase === 'SAFE_CAMP' && (
         <CampView
           profile={profile}
@@ -885,14 +1052,17 @@ export default function App() {
           onDeploy={() => deployToCombat()}
           onUpgradeFlasks={handleUpgradeFlasks}
           onOpenPanel={(p) => setOverlay(p)}
-          onReturnTitle={() => setPhase('TITLE_MENU')}
+          onReturnTitle={() => {
+            saveProfile(profileRef.current);
+            setSavedSnapshot(profileRef.current);
+            setPhase('TITLE_MENU');
+          }}
         />
       )}
 
-      {/* REAL-TIME 2D CANVAS COMBAT ARENA */}
       {(phase === 'PLAYING' || phase === 'DEAD' || phase === 'STAGE_VICTORY') && (
-        <div className="relative h-full w-full">
-          <canvas ref={canvasRef} className="block h-full w-full cursor-crosshair" />
+        <div className="relative h-full w-full touch-none">
+          <canvas ref={canvasRef} className="block h-full w-full cursor-crosshair touch-none" />
 
           <CombatHud
             act={activeAct}
@@ -902,30 +1072,45 @@ export default function App() {
             stats={stats}
             hud={hud}
             muted={muted}
+            showTouchPad={showTouchPad}
             onToggleMute={handleToggleMute}
             onUseFlask={(idx) => engineRef.current?.triggerFlask(idx)}
-            onUseSkill={(slot) => engineRef.current?.triggerSkillSlot(slot)}
+            onUseSkill={(slot) => engineRef.current?.triggerSkillSlot(slot, true)}
+            onHoldSkill={(slot, held) => engineRef.current?.setHeldSkill(slot, held)}
+            onMoveVector={(vx, vy) => engineRef.current?.setTouchMoveVector(vx, vy)}
             onDodge={() => engineRef.current?.triggerDodge()}
             onPickupLoot={() => engineRef.current?.interactOrPickup()}
             onEnterPortal={() => engineRef.current?.enterPortalIfReady()}
             onOpenPanel={(p) => setOverlay((cur) => (cur === p ? 'NONE' : p))}
           />
 
-          {/* Level Up Notification Banner */}
+          {phase === 'PLAYING' && actIntroActId === null && (
+            <BossDialogueOverlay dialogue={bossDialogue} />
+          )}
+
+          {phase === 'PLAYING' && actIntroActId !== null && (
+            <ActIntroCard
+              actId={actIntroActId}
+              onDismiss={() => {
+                actIntroActIdRef.current = null;
+                setActIntroActId(null);
+              }}
+            />
+          )}
+
           {levelUpBanner !== null && (
             <div className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-30 bg-[#1B1510]/95 border border-[#C89B3C] px-6 py-3 text-center">
               <div className="font-display text-base font-semibold text-[#F5C453]">
                 레벨 상승 — Lv.{levelUpBanner}
               </div>
               <div className="text-xs text-[#E6E0D4] mt-0.5">
-                패시브 포인트 +1 획득 (P 키로 패시브 트리를 열어 투자하세요)
+                패시브 포인트 +1 획득 (패시브 트리를 열어 투자하세요)
               </div>
             </div>
           )}
         </div>
       )}
 
-      {/* MODALS & OVERLAYS */}
       {overlay === 'INVENTORY' && (
         <InventoryModal
           profile={profile}
@@ -986,13 +1171,26 @@ export default function App() {
         />
       )}
 
+      {overlay === 'CONTROLS' && (
+        <ControlsModal
+          touchPadMode={touchPadMode}
+          onChangeTouchPadMode={handleChangeTouchPadMode}
+          onClose={() => setOverlay('NONE')}
+        />
+      )}
+
       {overlay === 'PAUSE' && phase === 'PLAYING' && (
         <PauseOverlay
           actId={activeAct.id}
           waystoneName={activeWaystone?.name}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onOpenControls={() => setOverlay('CONTROLS')}
           onResume={() => setOverlay('NONE')}
           onReturnCamp={returnToCamp}
           onReturnTitle={() => {
+            saveProfile(profileRef.current);
+            setSavedSnapshot(profileRef.current);
             setActiveWaystone(null);
             setOverlay('NONE');
             setPhase('TITLE_MENU');
@@ -1006,16 +1204,27 @@ export default function App() {
           profile={profile}
           stats={stats}
           onRespawnCamp={returnToCamp}
-          onRetryStage={() => deployToCombat()}
+          onRetryStage={() => deployToCombat(undefined, undefined, { skipIntro: true })}
         />
       )}
 
       {phase === 'STAGE_VICTORY' && victorySummary && (
-        <StageVictoryOverlay
-          summary={victorySummary}
-          onAdvanceNext={advanceToNextStage}
-          onReturnCamp={returnToCamp}
-        />
+        victorySummary.campaignComplete ? (
+          <EndingOverlay
+            summary={victorySummary}
+            onReturnCamp={returnToCamp}
+            onOpenReliquaryInCamp={() => {
+              returnToCamp();
+              setOverlay('RELIQUARY');
+            }}
+          />
+        ) : (
+          <StageVictoryOverlay
+            summary={victorySummary}
+            onAdvanceNext={advanceToNextStage}
+            onReturnCamp={returnToCamp}
+          />
+        )
       )}
     </div>
   );

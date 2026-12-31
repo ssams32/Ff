@@ -11,6 +11,13 @@ import {
   WaystoneMod,
   WeaponType,
 } from '../types';
+import {
+  BASE_EQUIPMENT_FLAVOR,
+  BOSS_ITEMS,
+  CURRENCY_FLAVOR,
+  FLASK_FLAVOR,
+  MID_BOSS_RELICS,
+} from './itemFlavors';
 
 export const SLOT_LABELS: Record<EquipSlot, string> = {
   weapon: '무기',
@@ -54,27 +61,31 @@ export const RARITY_META: Record<
 
 export const CURRENCY_META: Record<
   keyof CraftingCurrencies,
-  { name: string; color: string; desc: string }
+  { name: string; color: string; desc: string; flavorText: string }
 > = {
   transmuteShards: {
     name: '변성의 파편',
     color: '#60A5FA',
     desc: '일반 장비를 마법 등급으로 승급하거나 마법 옵션을 재굴림',
+    flavorText: CURRENCY_FLAVOR.transmuteShards,
   },
   regalShards: {
     name: '제왕의 파편',
     color: '#EAB308',
     desc: '마법 장비를 희귀 등급으로 승급 (신규 고급 접사 2~3개 추가)',
+    flavorText: CURRENCY_FLAVOR.regalShards,
   },
   chaosShards: {
     name: '혼돈의 결정',
     color: '#C084FC',
     desc: '희귀 장비 옵션 전체 재굴림 또는 작업대 저항/생명력 확정 각인',
+    flavorText: CURRENCY_FLAVOR.chaosShards,
   },
   bloodRelics: {
     name: '핏빛 성유물',
     color: '#EF4444',
     desc: '피의 제단 타락 크래프팅: 초월 고정 옵션 부여 또는 무작위 변질 (수정 불가)',
+    flavorText: CURRENCY_FLAVOR.bloodRelics,
   },
 };
 
@@ -494,6 +505,8 @@ export interface UniqueBlueprint {
   slot: EquipSlot;
   weaponType?: WeaponType;
   minAct: number;
+  bossActId?: number;
+  bossSourceTier?: 'ACT_BOSS' | 'MID_BOSS';
   implicit: (ilvl: number) => ItemAffix;
   affixes: (ilvl: number) => ItemAffix[];
   uniqueEffect: string;
@@ -501,7 +514,7 @@ export interface UniqueBlueprint {
   flavorText: string;
 }
 
-export const UNIQUE_BLUEPRINTS: UniqueBlueprint[] = [
+const CORE_UNIQUE_BLUEPRINTS: UniqueBlueprint[] = [
   {
     name: '잿불의 심판자',
     baseName: '흑요석 클레이모어',
@@ -682,6 +695,292 @@ export const UNIQUE_BLUEPRINTS: UniqueBlueprint[] = [
   },
 ];
 
+interface BossUniqueSpec {
+  slot: EquipSlot;
+  baseName: string;
+  weaponType?: WeaponType;
+  effectId: NonNullable<EquipmentItem['uniqueEffectId']>;
+  effectText: string;
+}
+
+const BOSS_WEAPON_SPECS: Record<number, BossUniqueSpec> = {
+  1: {
+    slot: 'weapon',
+    weaponType: 'DAGGER',
+    baseName: '그림자 비수',
+    effectId: 'execute_low_hp',
+    effectText: '체력이 22% 이하인 적에게 주는 피해가 45% 증가합니다(보스 포함).',
+  },
+  2: {
+    slot: 'weapon',
+    weaponType: 'DAGGER',
+    baseName: '독니 크리스',
+    effectId: 'leech_double',
+    effectText: '생명력 흡수 효율이 2배로 증가합니다.',
+  },
+  3: {
+    slot: 'weapon',
+    weaponType: 'SWORD',
+    baseName: '처형자의 도끼',
+    effectId: 'ember_nova_on_crit',
+    effectText: '치명타 적중 시 주변에 화염 폭발 고리를 방출합니다.',
+  },
+  4: {
+    slot: 'weapon',
+    weaponType: 'SWORD',
+    baseName: '흑요석 클레이모어',
+    effectId: 'ember_nova_on_crit',
+    effectText: '치명타 적중 시 주변에 화염 폭발 고리를 방출합니다.',
+  },
+  5: {
+    slot: 'weapon',
+    weaponType: 'SWORD',
+    baseName: '흑요석 클레이모어',
+    effectId: 'frost_trail',
+    effectText: '회피 구르기 사용 시 지나간 자리에 적을 둔화시키는 서리 폭발을 남깁니다.',
+  },
+  6: {
+    slot: 'weapon',
+    weaponType: 'SWORD',
+    baseName: '처형자의 도끼',
+    effectId: 'execute_low_hp',
+    effectText: '체력이 22% 이하인 적에게 주는 피해가 45% 증가합니다(보스 포함).',
+  },
+  7: {
+    slot: 'weapon',
+    weaponType: 'BOW',
+    baseName: '뼈조각 합성궁',
+    effectId: 'leech_double',
+    effectText: '생명력 흡수 효율이 2배로 증가합니다.',
+  },
+  8: {
+    slot: 'weapon',
+    weaponType: 'STAFF',
+    baseName: '용암핵 지팡이',
+    effectId: 'ember_nova_on_crit',
+    effectText: '치명타 적중 시 주변에 화염 폭발 고리를 방출합니다.',
+  },
+  9: {
+    slot: 'weapon',
+    weaponType: 'STAFF',
+    baseName: '영겁의 홀',
+    effectId: 'mana_shield',
+    effectText: '받는 피해의 18%를 마나로 대신 흡수합니다.',
+  },
+  10: {
+    slot: 'weapon',
+    weaponType: 'SWORD',
+    baseName: '심연의 대검',
+    effectId: 'execute_low_hp',
+    effectText: '체력이 22% 이하인 적에게 주는 피해가 45% 증가합니다(보스 포함).',
+  },
+};
+
+const BOSS_ACCESSORY_SPECS: Record<number, BossUniqueSpec> = {
+  1: {
+    slot: 'ring',
+    baseName: '구리 반지',
+    effectId: 'mana_shield',
+    effectText: '받는 피해의 18%를 마나로 대신 흡수합니다.',
+  },
+  2: {
+    slot: 'amulet',
+    baseName: '뼈 목걸이',
+    effectId: 'leech_double',
+    effectText: '생명력 흡수 효율이 2배로 증가합니다.',
+  },
+  3: {
+    slot: 'amulet',
+    baseName: '성유물 펜던트',
+    effectId: 'ember_nova_on_crit',
+    effectText: '치명타 적중 시 주변에 화염 폭발 고리를 방출합니다.',
+  },
+  4: {
+    slot: 'amulet',
+    baseName: '호박 부적',
+    effectId: 'ember_nova_on_crit',
+    effectText: '치명타 적중 시 주변에 화염 폭발 고리를 방출합니다.',
+  },
+  5: {
+    slot: 'ring',
+    baseName: '사파이어 반지',
+    effectId: 'frost_trail',
+    effectText: '회피 구르기 사용 시 지나간 자리에 적을 둔화시키는 서리 폭발을 남깁니다.',
+  },
+  6: {
+    slot: 'amulet',
+    baseName: '마노 목걸이',
+    effectId: 'dodge_reset_on_kill',
+    effectText: '챔피언 또는 희귀 몬스터 처치 시 회피 구르기 쿨타임이 즉시 초기화됩니다.',
+  },
+  7: {
+    slot: 'ring',
+    baseName: '자수정 반지',
+    effectId: 'execute_low_hp',
+    effectText: '체력이 22% 이하인 적에게 주는 피해가 45% 증가합니다.',
+  },
+  8: {
+    slot: 'amulet',
+    baseName: '심연의 심장석',
+    effectId: 'mana_shield',
+    effectText: '받는 피해의 18%를 마나로 대신 흡수합니다.',
+  },
+  9: {
+    slot: 'ring',
+    baseName: '성약의 인장',
+    effectId: 'dodge_reset_on_kill',
+    effectText: '챔피언 또는 희귀 몬스터 처치 시 회피 구르기 쿨타임이 즉시 초기화됩니다.',
+  },
+  10: {
+    slot: 'amulet',
+    baseName: '심연의 심장석',
+    effectId: 'leech_double',
+    effectText: '생명력 흡수 효율이 2배로 증가합니다.',
+  },
+};
+
+const MID_BOSS_RELIC_SPECS: Record<number, BossUniqueSpec> = {
+  1: {
+    slot: 'weapon',
+    weaponType: 'DAGGER',
+    baseName: '무딘 단검',
+    effectId: 'leech_double',
+    effectText: '생명력 흡수 효율이 2배로 증가합니다.',
+  },
+  2: {
+    slot: 'amulet',
+    baseName: '호박 부적',
+    effectId: 'mana_shield',
+    effectText: '받는 피해의 18%를 마나로 대신 흡수합니다.',
+  },
+  3: {
+    slot: 'ring',
+    baseName: '루비 반지',
+    effectId: 'execute_low_hp',
+    effectText: '체력이 22% 이하인 적에게 주는 피해가 45% 증가합니다.',
+  },
+  4: {
+    slot: 'armor',
+    baseName: '흑요석 흉갑',
+    effectId: 'ember_nova_on_crit',
+    effectText: '치명타 적중 시 주변에 화염 폭발 고리를 방출합니다.',
+  },
+  5: {
+    slot: 'amulet',
+    baseName: '성유물 펜던트',
+    effectId: 'frost_trail',
+    effectText: '회피 구르기 사용 시 지나간 자리에 적을 둔화시키는 서리 폭발을 남깁니다.',
+  },
+  6: {
+    slot: 'amulet',
+    baseName: '마노 목걸이',
+    effectId: 'dodge_reset_on_kill',
+    effectText: '챔피언 또는 희귀 몬스터 처치 시 회피 구르기 쿨타임이 즉시 초기화됩니다.',
+  },
+  7: {
+    slot: 'gloves',
+    baseName: '용광로 장갑',
+    effectId: 'execute_low_hp',
+    effectText: '체력이 22% 이하인 적에게 주는 피해가 45% 증가합니다.',
+  },
+  8: {
+    slot: 'helm',
+    baseName: '흑철 왕관',
+    effectId: 'mana_shield',
+    effectText: '받는 피해의 18%를 마나로 대신 흡수합니다.',
+  },
+  9: {
+    slot: 'ring',
+    baseName: '자수정 반지',
+    effectId: 'ember_nova_on_crit',
+    effectText: '치명타 적중 시 주변에 화염 폭발 고리를 방출합니다.',
+  },
+  10: {
+    slot: 'weapon',
+    weaponType: 'STAFF',
+    baseName: '영겁의 홀',
+    effectId: 'dodge_reset_on_kill',
+    effectText: '챔피언 또는 희귀 몬스터 처치 시 회피 구르기 쿨타임이 즉시 초기화됩니다.',
+  },
+};
+
+function makeBossUniqueBlueprint(
+  entry: { actId: number; kind: 'WEAPON' | 'ACCESSORY' | 'RELIC'; name: string; flavorText: string },
+  sourceTier: 'ACT_BOSS' | 'MID_BOSS'
+): UniqueBlueprint {
+  const spec =
+    entry.kind === 'WEAPON'
+      ? BOSS_WEAPON_SPECS[entry.actId]
+      : entry.kind === 'ACCESSORY'
+      ? BOSS_ACCESSORY_SPECS[entry.actId]
+      : MID_BOSS_RELIC_SPECS[entry.actId];
+
+  const tpl =
+    BASE_TEMPLATES.find(
+      (b) => b.slot === spec.slot && (!spec.weaponType || b.weaponType === spec.weaponType)
+    ) ?? BASE_TEMPLATES[0];
+
+  return {
+    name: entry.name,
+    baseName: spec.baseName,
+    slot: spec.slot,
+    weaponType: spec.weaponType,
+    minAct: entry.actId,
+    bossActId: entry.actId,
+    bossSourceTier: sourceTier,
+    implicit: (ilvl) => tpl.implicitFn(ilvl + 2),
+    affixes: (ilvl) => {
+      if (spec.slot === 'weapon') {
+        const flat = Math.round(11 + ilvl * 1.5);
+        return [
+          spec.weaponType === 'STAFF'
+            ? { label: `원소/혼돈 피해 +${flat}`, stats: { elemDamage: flat }, tier: 1 }
+            : { label: `물리 공격력 +${flat}`, stats: { physDamage: flat }, tier: 1 },
+          { label: '공격/시전 속도 +14%', stats: { attackSpeedPct: 14 }, tier: 1 },
+          { label: '치명타 확률 +10%', stats: { critChancePct: 10 }, tier: 1 },
+        ];
+      }
+      const hp = Math.round(28 + ilvl * 2.4);
+      const res = Math.min(24, 10 + entry.actId);
+      return [
+        { label: `최대 생명력 +${hp}`, stats: { maxHp: hp }, tier: 1 },
+        { label: `모든 원소 저항 +${res}%`, stats: { allRes: res }, tier: 1 },
+        { label: '모든 피해 +16%', stats: { damagePct: 16 }, tier: 1 },
+      ];
+    },
+    uniqueEffect: spec.effectText,
+    uniqueEffectId: spec.effectId,
+    flavorText: entry.flavorText,
+  };
+}
+
+const CONFIRMED_FLAVOR_BY_NAME = new Map<string, string>(
+  [...BOSS_ITEMS, ...MID_BOSS_RELICS].map((item) => [item.name, item.flavorText])
+);
+
+export const UNIQUE_BLUEPRINTS: UniqueBlueprint[] = [
+  ...CORE_UNIQUE_BLUEPRINTS.map((bp) => {
+    const confirmedFlavor = CONFIRMED_FLAVOR_BY_NAME.get(bp.name);
+    return confirmedFlavor ? { ...bp, flavorText: confirmedFlavor } : bp;
+  }),
+  ...BOSS_ITEMS.map((item) => makeBossUniqueBlueprint(item, 'ACT_BOSS')),
+  ...MID_BOSS_RELICS.map((item) => makeBossUniqueBlueprint(item, 'MID_BOSS')),
+];
+
+export function getBossPriorityUniques(
+  actId: number,
+  sourceTier: EnemyTier,
+  forcedSlot?: EquipSlot
+): UniqueBlueprint[] {
+  if (sourceTier !== 'ACT_BOSS' && sourceTier !== 'MID_BOSS') return [];
+  return UNIQUE_BLUEPRINTS.filter(
+    (u) =>
+      u.bossActId === actId &&
+      u.bossSourceTier === sourceTier &&
+      (!forcedSlot || u.slot === forcedSlot)
+  );
+}
+
 const CORRUPTED_IMPLICITS: ItemAffix[] = [
   { label: '[타락 초월] 모든 스킬 투사체 +1', stats: { extraProjectiles: 1 }, tier: 1 },
   { label: '[타락 초월] 모든 최대 저항 상한 +3%', stats: { maxResBonus: 3, allRes: 6 }, tier: 1 },
@@ -728,10 +1027,16 @@ export function generateEquipmentItem(
   }
 
   if (rarity === 'UNIQUE') {
+    const priorityPool = getBossPriorityUniques(actId, sourceTier, forcedSlot);
     const eligible = UNIQUE_BLUEPRINTS.filter(
       (u) => u.minAct <= actId && (!forcedSlot || u.slot === forcedSlot)
     );
-    const bp = eligible.length > 0 ? pickRandom(eligible) : pickRandom(UNIQUE_BLUEPRINTS);
+    const bp =
+      priorityPool.length > 0 && Math.random() < 0.8
+        ? pickRandom(priorityPool)
+        : eligible.length > 0
+        ? pickRandom(eligible)
+        : pickRandom(UNIQUE_BLUEPRINTS);
     return {
       id: makeId('uniq'),
       name: bp.name,
@@ -790,6 +1095,7 @@ export function generateEquipmentItem(
     requiredLevel: reqLv,
     implicit,
     affixes,
+    flavorText: BASE_EQUIPMENT_FLAVOR[baseName],
   };
 }
 
@@ -964,6 +1270,7 @@ export function createStarterWeapon(weaponType: WeaponType = 'SWORD'): Equipment
     requiredLevel: 1,
     implicit: tpl.implicitFn(1),
     affixes: [{ label: '공격/시전 속도 +6%', stats: { attackSpeedPct: 6 }, tier: 3, minRoll: 5, maxRoll: 7 }],
+    flavorText: BASE_EQUIPMENT_FLAVOR[tpl.names[0]],
   };
 }
 
@@ -971,14 +1278,18 @@ export function createStarterArmor(): EquipmentItem {
   const tpl = BASE_TEMPLATES.find((b) => b.slot === 'armor')!;
   return {
     id: makeId('start_arm'),
-    name: '낡은 추방자 외투',
+    name: '수선된 추방자 외투',
     baseName: tpl.names[0],
     slot: 'armor',
-    rarity: 'NORMAL',
+    rarity: 'MAGIC',
     itemLevel: 1,
     requiredLevel: 1,
     implicit: tpl.implicitFn(1),
-    affixes: [],
+    affixes: [
+      { label: '최대 생명력 +14', stats: { maxHp: 14 }, tier: 3, minRoll: 12, maxRoll: 18 },
+      { label: '모든 원소 저항 +6%', stats: { allRes: 6 }, tier: 4, minRoll: 5, maxRoll: 8 },
+    ],
+    flavorText: BASE_EQUIPMENT_FLAVOR[tpl.names[0]],
   };
 }
 
@@ -987,7 +1298,7 @@ export function createFlasksForAct(actTier: number): FlaskItem[] {
   return [
     {
       id: 'flask_life',
-      name: `생명력 플라스크 (T${actTier})`,
+      name: `잿빛 회복약 (T${actTier})`,
       kind: 'LIFE',
       tier: actTier,
       maxCharges: 45,
@@ -995,10 +1306,11 @@ export function createFlasksForAct(actTier: number): FlaskItem[] {
       currentCharges: 45,
       healAmount: Math.round(85 * scale),
       description: `즉시 생명력 ${Math.round(85 * scale)} 회복 (적 처치 시 충전)`,
+      flavorText: FLASK_FLAVOR.LIFE,
     },
     {
       id: 'flask_mana',
-      name: `마나 플라스크 (T${actTier})`,
+      name: `먹물 이끼 영약 (T${actTier})`,
       kind: 'MANA',
       tier: actTier,
       maxCharges: 40,
@@ -1006,6 +1318,7 @@ export function createFlasksForAct(actTier: number): FlaskItem[] {
       currentCharges: 40,
       manaAmount: Math.round(55 * scale),
       description: `즉시 마나 ${Math.round(55 * scale)} 회복 (적 처치 시 충전)`,
+      flavorText: FLASK_FLAVOR.MANA,
     },
     {
       id: 'flask_quick',
@@ -1018,6 +1331,7 @@ export function createFlasksForAct(actTier: number): FlaskItem[] {
       durationSec: 4.5,
       moveSpeedBonusPct: 35,
       description: '4.5초간 이동 속도 +35% (보스 패턴 회피용)',
+      flavorText: FLASK_FLAVOR.QUICKSILVER,
     },
     {
       id: 'flask_granite',
@@ -1031,6 +1345,7 @@ export function createFlasksForAct(actTier: number): FlaskItem[] {
       armorBonus: Math.round(90 * scale),
       allResBonus: 18,
       description: `4.5초간 방어도 +${Math.round(90 * scale)}, 모든 원소 저항 +18%`,
+      flavorText: FLASK_FLAVOR.GRANITE,
     },
   ];
 }

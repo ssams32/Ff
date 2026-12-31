@@ -6,12 +6,16 @@ import {
   StageVictorySummary,
 } from '../game/types';
 import { ELEMENT_LABELS, STAGE_LABELS, getActById } from '../game/data/acts';
+import { getBossDefeatLines } from '../game/data/story';
 import { exportTombstonePng } from '../game/exportCard';
-import { Compass, Crown, Download, Skull } from 'lucide-react';
+import { Compass, Crown, Download, HelpCircle, Skull, Volume2, VolumeX } from 'lucide-react';
 
 interface PauseOverlayProps {
   actId: number;
   waystoneName?: string;
+  muted: boolean;
+  onToggleMute: () => void;
+  onOpenControls: () => void;
   onResume: () => void;
   onReturnCamp: () => void;
   onReturnTitle: () => void;
@@ -20,6 +24,9 @@ interface PauseOverlayProps {
 export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   actId,
   waystoneName,
+  muted,
+  onToggleMute,
+  onOpenControls,
   onResume,
   onReturnCamp,
   onReturnTitle,
@@ -43,6 +50,24 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
           >
             전투 계속하기
           </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onOpenControls}
+              className="py-2.5 border border-[#3E3649] bg-[#18141F] text-xs text-[#E6E0D4] hover:border-[#C89B3C] flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#C89B3C]" />
+              <span>조작법 안내</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className="py-2.5 border border-[#3E3649] bg-[#18141F] text-xs text-[#E6E0D4] hover:border-[#C89B3C] flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-[#C89B3C]" />}
+              <span>{muted ? '음소거 해제' : '음소거'}</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={onReturnCamp}
@@ -165,6 +190,10 @@ export const StageVictoryOverlay: React.FC<StageVictoryOverlayProps> = ({
 }) => {
   const act = getActById(summary.actId);
   const isWaystone = Boolean(summary.waystoneName);
+  const bossDefeatLines =
+    !isWaystone && (summary.stage === 'MID_BOSS' || summary.stage === 'ACT_BOSS')
+      ? getBossDefeatLines(summary.actId, summary.stage)
+      : null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
@@ -186,6 +215,20 @@ export const StageVictoryOverlay: React.FC<StageVictoryOverlayProps> = ({
               : '구역 정화 완료'}
           </h2>
         </div>
+
+        {bossDefeatLines && (
+          <div className="border border-[#3D3124] bg-[#181411] p-3.5 text-left space-y-2">
+            <p className="font-display text-xs text-[#D6CFC2] leading-relaxed">
+              “{bossDefeatLines.lastWords}”
+            </p>
+            <div className="pt-1.5 border-t border-[#2C231A] flex items-baseline gap-2">
+              <span className="text-[11px] font-semibold text-[#C89B3C] shrink-0">추방자</span>
+              <span className="font-display text-xs text-[#F3EDE2]">
+                “{bossDefeatLines.exileLine}”
+              </span>
+            </div>
+          </div>
+        )}
 
         <div className="border border-[#2E2836] bg-[#191521] p-4 space-y-2 text-xs font-mono-num">
           <div className="flex items-center justify-between">

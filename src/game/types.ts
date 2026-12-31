@@ -153,6 +153,7 @@ export interface FlaskItem {
   armorBonus?: number;
   allResBonus?: number;
   description: string;
+  flavorText?: string;
 }
 
 export interface SkillDefinition {
@@ -166,6 +167,7 @@ export interface SkillDefinition {
   damageMultiplier: number;
   range: number;
   description: string;
+  flavorText: string;
   color: string;
 }
 
