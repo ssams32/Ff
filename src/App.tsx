@@ -293,10 +293,11 @@ export default function App() {
         stats,
         profile.skillLoadout,
         profile.skillSupports,
-        profile.flasks
+        profile.flasks,
+        profile.equipment
       );
     }
-  }, [stats, profile.skillLoadout, profile.skillSupports, profile.flasks, phase]);
+  }, [stats, profile.skillLoadout, profile.skillSupports, profile.flasks, profile.equipment, phase]);
 
   useEffect(() => {
     if (engineRef.current) {
@@ -378,6 +379,7 @@ export default function App() {
 
   const showLevelUpToast = useCallback((newLv: number) => {
     sfx.play('levelUp');
+    engineRef.current?.triggerLevelUpEffect();
     setLevelUpBanner(newLv);
     setTimeout(() => {
       setLevelUpBanner((cur) => (cur === newLv ? null : cur));
@@ -626,7 +628,8 @@ export default function App() {
           setPhase('STAGE_VICTORY');
         },
       },
-      ws
+      ws,
+      p.equipment
     );
 
     engineRef.current = engine;

@@ -14,6 +14,7 @@ import {
 import { xpRequiredForLevel } from '../game/progression';
 import { exportBuildCardPng } from '../game/exportCard';
 import { sfx } from '../game/audio';
+import { ArchivistPreviewCanvas } from './ArchivistPreviewCanvas';
 import {
   Backpack,
   BookOpen,
@@ -32,7 +33,6 @@ import {
   Wind,
 } from 'lucide-react';
 import campBannerUrl from '../assets/images/abyss_throne_banner_1798545086695.jpg';
-import portraitUrl from '../assets/images/exile_portrait_1798545086097.jpg';
 
 interface CampViewProps {
   profile: PlayerProfile;
@@ -60,7 +60,6 @@ export const CampView: React.FC<CampViewProps> = ({
   onReturnTitle,
 }) => {
   const [bannerFailed, setBannerFailed] = useState(false);
-  const [portraitFailed, setPortraitFailed] = useState(false);
   const [showSecondaryFor, setShowSecondaryFor] = useState<Partial<Record<CampNpcId, boolean>>>({});
 
   const act = getActById(profile.currentAct);
@@ -404,21 +403,11 @@ export const CampView: React.FC<CampViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 border border-[#2E2836] bg-[#131018] p-5 space-y-4">
             <div className="flex items-center gap-4">
-              <div className="w-16 h-16 border border-[#5B4930] bg-[#1B1622] shrink-0 overflow-hidden">
-                {!portraitFailed ? (
-                  <img
-                    src={portraitUrl}
-                    alt="추방자 초상화"
-                    referrerPolicy="no-referrer"
-                    onError={() => setPortraitFailed(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-xs text-[#C89B3C]">
-                    EXILE
-                  </div>
-                )}
-              </div>
+              <ArchivistPreviewCanvas
+                profile={profile}
+                width={92}
+                height={112}
+              />
               <div className="flex-1 min-w-0">
                 <div className="flex items-baseline justify-between gap-2">
                   <h2 className="font-display text-base font-semibold text-[#F3EDE2] truncate">

@@ -1,0 +1,184 @@
+{
+  "player_idle": {
+    "file": "player_idle.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63163
+  },
+  "player_move": {
+    "file": "player_move.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 72990
+  },
+  "player_attack": {
+    "file": "player_attack.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 77331
+  },
+  "player_cast": {
+    "file": "player_cast.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 92429
+  },
+  "player_dodge": {
+    "file": "player_dodge.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 79955
+  },
+  "player_hit": {
+    "file": "player_hit.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 78628
+  },
+  "player_walk_0": {
+    "file": "player_walk_0.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 58340
+  },
+  "player_walk_1": {
+    "file": "player_walk_1.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 62933
+  },
+  "player_walk_2": {
+    "file": "player_walk_2.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 66687
+  },
+  "player_walk_3": {
+    "file": "player_walk_3.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63626
+  },
+  "player_walk_4": {
+    "file": "player_walk_4.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63329
+  },
+  "player_walk_5": {
+    "file": "player_walk_5.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 66285
+  },
+  "player_walk_6": {
+    "file": "player_walk_6.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 72447
+  },
+  "player_walk_7": {
+    "file": "player_walk_7.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63914
+  },
+  "weapon_sword": {
+    "file": "weapon_sword.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63765
+  },
+  "weapon_bow": {
+    "file": "weapon_bow.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 87417
+  },
+  "weapon_staff": {
+    "file": "weapon_staff.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 88822
+  },
+  "weapon_dagger": {
+    "file": "weapon_dagger.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 79439
+  },
+  "armor_cloth": {
+    "file": "armor_cloth.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63669
+  },
+  "armor_leather": {
+    "file": "armor_leather.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 74424
+  },
+  "armor_chain": {
+    "file": "armor_chain.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 76606
+  },
+  "armor_plate": {
+    "file": "armor_plate.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 92715
+  },
+  "monster_skeleton": {
+    "file": "monster_skeleton.png",
+    "width": 320,
+    "height": 304,
+    "footY": 298,
+    "bytes": 82238
+  },
+  "monster_plague": {
+    "file": "monster_plague.png",
+    "width": 320,
+    "height": 304,
+    "footY": 298,
+    "bytes": 99226
+  },
+  "monster_cultist": {
+    "file": "monster_cultist.png",
+    "width": 320,
+    "height": 304,
+    "footY": 298,
+    "bytes": 65360
+  },
+  "monster_bonelord": {
+    "file": "monster_bonelord.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 202257
+  }
+}

@@ -10,8 +10,10 @@ import {
   ElementType,
   EnemyArchetype,
   EnemyTier,
+  EquipSlot,
   EquipmentItem,
   FlaskItem,
+  FlaskKind,
   GroundLoot,
   HudEnemyBossInfo,
   HudSnapshot,
@@ -43,6 +45,33 @@ import {
   getEligibleRareModifiersForAct,
 } from '../combatMath';
 import { sfx } from '../audio';
+import {
+  CharacterAppearance,
+  resolveCharacterAnimState,
+  resolveCharacterAppearance,
+} from '../characterAppearance';
+import { renderArchivistRig } from './characterRenderer';
+import { preloadAllSprites } from './spriteRegistry';
+import {
+  EnvProp,
+  bakeActTerrain,
+  generateActProps,
+  renderDistinctEnemy,
+  renderEnvProps,
+} from './entityRenderer';
+import {
+  SkillEffectInstance,
+  renderPlayerBuffOverlays,
+  renderShapedProjectile,
+  renderSkillEffectInstance,
+} from './skillEffectRenderer';
+import {
+  CameraTransform,
+  computeBossEncounterSpawn,
+  computeCameraTarget,
+  computeCameraZoom,
+  screenToWorldPoint,
+} from './cameraMath';
 
 interface Pillar {
   x: number;
@@ -92,6 +121,7 @@ interface EnemyEntity {
 interface Projectile {
   id: string;
   fromPlayer: boolean;
+  skillId?: SkillId;
   x: number;
   y: number;
   vx: number;
@@ -164,6 +194,7 @@ interface VisualEffect {
   vx?: number;
   vy?: number;
   points?: { x: number; y: number }[];
+  dodgeProgress?: number;
 }
 
 interface AbyssalRiftEvent {
@@ -292,12 +323,32 @@ export class CombatEngine {
 
   // World entities
   private pillars: Pillar[] = [];
+  private envProps: EnvProp[] = [];
   private enemies: EnemyEntity[] = [];
   private projectiles: Projectile[] = [];
   private telegraphs: TelegraphZone[] = [];
   private pools: HazardPool[] = [];
   private effects: VisualEffect[] = [];
+  private skillEffects: SkillEffectInstance[] = [];
   private loots: GroundLoot[] = [];
+
+  // Character visual & animation state
+  private equipment: Record<EquipSlot, EquipmentItem | null>;
+  private appearance: CharacterAppearance;
+  private attackAnimTimer = 0;
+  private attackAnimMax = 0.28;
+  private castAnimTimer = 0;
+  private castAnimMax = 0.34;
+  private levelUpAnimTimer = 0;
+  private levelUpAnimMax = 1.25;
+  private drinkTimer = 0;
+  private drinkFlaskKind: FlaskKind | null = null;
+  private deathAnimTimer = 0;
+  private isDying = false;
+  private pendingDeathSummary: DeathSummary | null = null;
+  private moveAngle = 0;
+  private moveSpeedRatio = 0;
+  private camZoom = 1.38;
 
   // Dynamic In-Zone Random Events
   private riftEvent: AbyssalRiftEvent | null = null;
@@ -331,7 +382,8 @@ export class CombatEngine {
     skillSupports: Record<SkillSlotKey, SupportRuneId[]>,
     flasks: FlaskItem[],
     callbacks: CombatCallbacks,
-    waystone: WaystoneItem | null = null
+    waystone: WaystoneItem | null = null,
+    equipment?: Record<EquipSlot, EquipmentItem | null>
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
@@ -364,21 +416,48 @@ export class CombatEngine {
     };
     this.flasks = flasks.map((f) => ({ ...f }));
     this.callbacks = callbacks;
+    this.equipment = equipment
+      ? { ...equipment }
+      : {
+          weapon: null,
+          helm: null,
+          armor: null,
+          gloves: null,
+          boots: null,
+          ring: null,
+          amulet: null,
+        };
+    this.appearance = resolveCharacterAppearance({
+      equipment: this.equipment,
+      skillLoadout: this.skillLoadout,
+      skillSupports: this.skillSupports,
+    });
 
     this.hp = stats.maxHp;
     this.mana = stats.maxMana;
     this.quotaInStage = waystone ? 1 : getStageQuota(actId, stage);
 
-    this.px = WORLD_W * 0.5;
-    this.py = this.stage === 'MID_BOSS' || this.stage === 'ACT_BOSS' ? WORLD_H * 0.72 : WORLD_H * 0.5;
-    this.camX = this.px;
-    this.camY = this.py;
+    const isBossStage = this.stage === 'MID_BOSS' || this.stage === 'ACT_BOSS';
+    const bossSpawn = computeBossEncounterSpawn(WORLD_W, WORLD_H);
+    this.px = isBossStage ? bossSpawn.player.x : WORLD_W * 0.5;
+    this.py = isBossStage ? bossSpawn.player.y : WORLD_H * 0.5;
 
+    preloadAllSprites();
     this.buildArena();
     this.bakeStaticTerrainToLayer1();
     this.seedInitialEncounter();
     this.bindEvents();
     this.handleResize();
+    const initialCam = computeCameraTarget({
+      playerX: this.px,
+      playerY: this.py,
+      bossPos: isBossStage ? bossSpawn.boss : null,
+      viewW: this.canvas.clientWidth || 1280,
+      viewH: this.canvas.clientHeight || 720,
+      zoom: this.camZoom,
+    });
+    this.camX = initialCam.x;
+    this.camY = initialCam.y;
     this.pushHud(true);
   }
 
@@ -404,7 +483,8 @@ export class CombatEngine {
     stats: DerivedStats,
     skillLoadout: Record<SkillSlotKey, SkillId>,
     skillSupports: Record<SkillSlotKey, SupportRuneId[]>,
-    flasks: FlaskItem[]
+    flasks: FlaskItem[],
+    equipment?: Record<EquipSlot, EquipmentItem | null>
   ): void {
     const hpRatio = this.stats.maxHp > 0 ? this.hp / this.stats.maxHp : 1;
     const mpRatio = this.stats.maxMana > 0 ? this.mana / this.stats.maxMana : 1;
@@ -417,6 +497,14 @@ export class CombatEngine {
       E: [...skillSupports.E],
       R: [...skillSupports.R],
     };
+    if (equipment) {
+      this.equipment = { ...equipment };
+    }
+    this.appearance = resolveCharacterAppearance({
+      equipment: this.equipment,
+      skillLoadout: this.skillLoadout,
+      skillSupports: this.skillSupports,
+    });
     this.flasks = flasks.map((f, idx) => ({
       ...f,
       currentCharges: Math.min(f.maxCharges, this.flasks[idx]?.currentCharges ?? f.currentCharges),
@@ -424,6 +512,35 @@ export class CombatEngine {
     this.hp = Math.min(stats.maxHp, Math.max(1, Math.round(stats.maxHp * hpRatio)));
     this.mana = stats.maxMana > 0 ? Math.min(stats.maxMana, Math.round(stats.maxMana * mpRatio)) : 0;
     this.pushHud(true);
+  }
+
+  public triggerLevelUpEffect(): void {
+    this.levelUpAnimTimer = this.levelUpAnimMax;
+    this.effects.push({
+      kind: 'NOVA',
+      x: this.px,
+      y: this.py,
+      radius: 18,
+      maxRadius: 135,
+      color: '#FDE047',
+      life: 0.48,
+      maxLife: 0.48,
+    });
+  }
+
+  private getCameraTransform(shakeX = 0, shakeY = 0): CameraTransform {
+    const viewW = this.canvas.clientWidth || 1280;
+    const viewH = this.canvas.clientHeight || 720;
+    this.camZoom = computeCameraZoom(viewW, viewH);
+    return {
+      camX: this.camX,
+      camY: this.camY,
+      zoom: this.camZoom,
+      viewW,
+      viewH,
+      shakeX,
+      shakeY,
+    };
   }
 
   public setPaused(p: boolean): void {
@@ -486,15 +603,15 @@ export class CombatEngine {
     }
     if (best) {
       this.aimAngle = Math.atan2(best.y - this.py, best.x - this.px);
-      this.mouseScreenX = best.x - this.camX + rect.width * 0.5;
-      this.mouseScreenY = best.y - this.camY + rect.height * 0.5;
+      this.mouseScreenX = (best.x - this.camX) * this.camZoom + rect.width * 0.5;
+      this.mouseScreenY = (best.y - this.camY) * this.camZoom + rect.height * 0.5;
       return true;
     }
     if (Math.hypot(this.touchMoveX, this.touchMoveY) > 0.08) {
       this.aimAngle = Math.atan2(this.touchMoveY, this.touchMoveX);
     }
-    this.mouseScreenX = this.px + Math.cos(this.aimAngle) * 220 - this.camX + rect.width * 0.5;
-    this.mouseScreenY = this.py + Math.sin(this.aimAngle) * 220 - this.camY + rect.height * 0.5;
+    this.mouseScreenX = (this.px + Math.cos(this.aimAngle) * 220 - this.camX) * this.camZoom + rect.width * 0.5;
+    this.mouseScreenY = (this.py + Math.sin(this.aimAngle) * 220 - this.camY) * this.camZoom + rect.height * 0.5;
     return false;
   }
 
@@ -513,6 +630,8 @@ export class CombatEngine {
 
     flask.currentCharges -= flask.chargesPerUse;
     sfx.play('flask');
+    this.drinkTimer = 0.55;
+    this.drinkFlaskKind = flask.kind;
 
     if (flask.kind === 'LIFE' && flask.healAmount) {
       const gained = Math.min(this.stats.maxHp - this.hp, flask.healAmount);
@@ -606,8 +725,16 @@ export class CombatEngine {
       const rawDt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
       this.lastTs = ts;
       if (!this.paused && !this.ended) {
-        // AAA Hit-stop Frame Freeze
-        if (this.hitstopTimer > 0) {
+        if (this.isDying) {
+          this.deathAnimTimer += rawDt;
+          this.updateEffects(rawDt);
+          if (this.deathAnimTimer >= 0.78 && this.pendingDeathSummary) {
+            const summary = this.pendingDeathSummary;
+            this.pendingDeathSummary = null;
+            this.ended = true;
+            this.callbacks.onPlayerDeath(summary);
+          }
+        } else if (this.hitstopTimer > 0) {
           this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
         } else {
           // Perfect Dodge Brief Slow-Motion (timeScale = 0.28)
@@ -637,47 +764,7 @@ export class CombatEngine {
   // ==================== LAYER 1: PERSISTENT TERRAIN & DECALS ====================
 
   private bakeStaticTerrainToLayer1(): void {
-    const ctx = this.decalCtx;
-    ctx.fillStyle = this.act.palette.floor;
-    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-
-    const tile = 96;
-    for (let x = 0; x < WORLD_W; x += tile) {
-      for (let y = 0; y < WORLD_H; y += tile) {
-        if (((x / tile + y / tile) & 1) === 0) {
-          ctx.fillStyle = this.act.palette.floorTile;
-          ctx.fillRect(x + 1, y + 1, tile - 2, tile - 2);
-        }
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x, y, tile, tile);
-
-        // Subtle gothic stone cracks
-        if ((x * 7 + y * 13) % 5 === 0) {
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-          ctx.beginPath();
-          ctx.moveTo(x + 18, y + 22);
-          ctx.lineTo(x + 42, y + 48);
-          ctx.lineTo(x + 68, y + 36);
-          ctx.stroke();
-        }
-      }
-    }
-
-    // Sacred gothic rune ring at center
-    ctx.strokeStyle = hexToRgba(this.act.palette.accent, 0.22);
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(WORLD_W * 0.5, WORLD_H * 0.5, 210, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(WORLD_W * 0.5, WORLD_H * 0.5, 195, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Outer obsidian boundary walls
-    ctx.strokeStyle = this.act.palette.wallHighlight;
-    ctx.lineWidth = 18;
-    ctx.strokeRect(14, 14, WORLD_W - 28, WORLD_H - 28);
+    bakeActTerrain(this.decalCtx, this.act, WORLD_W, WORLD_H);
   }
 
   private stampDecal(
@@ -768,6 +855,7 @@ export class CombatEngine {
         this.pillars.push({ x, y, r: 30 + rand() * 18 });
       }
     }
+    this.envProps = generateActProps(this.act.id, WORLD_W, WORLD_H, this.pillars);
   }
 
   private seedInitialEncounter(): void {
@@ -860,6 +948,7 @@ export class CombatEngine {
     const hasteMult = this.hasWaystoneMod('enemy_haste') ? 1.25 : 1.0;
     const startPhase2 = this.hasWaystoneMod('uber_boss');
 
+    const bossSpawn = computeBossEncounterSpawn(WORLD_W, WORLD_H);
     const boss: EnemyEntity = {
       id: this.nextId('boss'),
       bossDefId: def.id,
@@ -868,8 +957,8 @@ export class CombatEngine {
       tier: def.tier,
       role: 'BOSS',
       element: def.element,
-      x: WORLD_W * 0.5,
-      y: WORLD_H * 0.34,
+      x: bossSpawn.boss.x,
+      y: bossSpawn.boss.y,
       vx: 0,
       vy: 0,
       kbX: 0,
@@ -1060,6 +1149,13 @@ export class CombatEngine {
     if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - rawDt);
     if (this.playerHitFlash > 0) this.playerHitFlash = Math.max(0, this.playerHitFlash - rawDt);
     if (this.chromaticTimer > 0) this.chromaticTimer = Math.max(0, this.chromaticTimer - rawDt);
+    if (this.attackAnimTimer > 0) this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
+    if (this.castAnimTimer > 0) this.castAnimTimer = Math.max(0, this.castAnimTimer - dt);
+    if (this.levelUpAnimTimer > 0) this.levelUpAnimTimer = Math.max(0, this.levelUpAnimTimer - rawDt);
+    if (this.drinkTimer > 0) {
+      this.drinkTimer = Math.max(0, this.drinkTimer - rawDt);
+      if (this.drinkTimer <= 0) this.drinkFlaskKind = null;
+    }
     if (this.perfectDodgeBuffTimer > 0) {
       this.perfectDodgeBuffTimer = Math.max(0, this.perfectDodgeBuffTimer - dt);
     }
@@ -1111,10 +1207,9 @@ export class CombatEngine {
         }
       }
     } else {
-      const rect = this.canvas.getBoundingClientRect();
-      const worldMouseX = this.camX - rect.width * 0.5 + this.mouseScreenX;
-      const worldMouseY = this.camY - rect.height * 0.5 + this.mouseScreenY;
-      this.aimAngle = Math.atan2(worldMouseY - this.py, worldMouseX - this.px);
+      const cam = this.getCameraTransform();
+      const worldMouse = screenToWorldPoint(this.mouseScreenX, this.mouseScreenY, cam);
+      this.aimAngle = Math.atan2(worldMouse.y - this.py, worldMouse.x - this.px);
     }
 
     // Player movement & dodge
@@ -1181,10 +1276,22 @@ export class CombatEngine {
     this.updatePools(dt);
     this.updateEffects(dt);
 
-    // Smooth camera follow
+    // Smooth camera follow (blends toward active boss so boss stays in frame)
+    const activeBoss = this.enemies.find((e) => e.tier === 'ACT_BOSS' || e.tier === 'MID_BOSS');
+    const viewW = this.canvas.clientWidth || 1280;
+    const viewH = this.canvas.clientHeight || 720;
+    this.camZoom = computeCameraZoom(viewW, viewH);
+    const camTarget = computeCameraTarget({
+      playerX: this.px,
+      playerY: this.py,
+      bossPos: activeBoss ? { x: activeBoss.x, y: activeBoss.y } : null,
+      viewW,
+      viewH,
+      zoom: this.camZoom,
+    });
     const lerp = 1 - Math.exp(-8.5 * rawDt);
-    this.camX += (this.px - this.camX) * lerp;
-    this.camY += (this.py - this.camY) * lerp;
+    this.camX += (camTarget.x - this.camX) * lerp;
+    this.camY += (camTarget.y - this.camY) * lerp;
 
     // Throttled HUD sync (~20Hz)
     this.hudTimer += rawDt;
@@ -1252,16 +1359,20 @@ export class CombatEngine {
     const playerRadius = 16;
     if (this.dodgeTimer > 0) {
       this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
+      this.moveSpeedRatio = 1.4;
+      this.moveAngle = Math.atan2(this.dodgeVy, this.dodgeVx);
       this.moveEntityWithCollisions(this.dodgeVx * dt, this.dodgeVy * dt, playerRadius);
-      if (Math.random() < 0.6) {
+      if (Math.random() < 0.72) {
         this.effects.push({
           kind: 'AFTERIMAGE',
           x: this.px,
           y: this.py,
+          angle: this.aimAngle,
           radius: playerRadius,
-          color: this.chromaticTimer > 0 ? '#38BDF8' : '#C89B3C',
-          life: 0.24,
-          maxLife: 0.24,
+          color: this.chromaticTimer > 0 ? '#38BDF8' : '#E5C77B',
+          life: 0.26,
+          maxLife: 0.26,
+          dodgeProgress: 1 - this.dodgeTimer / this.dodgeDuration,
         });
       }
       return;
@@ -1278,7 +1389,11 @@ export class CombatEngine {
       const len = Math.hypot(ix, iy);
       const analogScale = Math.min(1, len);
       const spd = this.getEffectiveMoveSpeed() * analogScale;
+      this.moveAngle = Math.atan2(iy, ix);
+      this.moveSpeedRatio = Math.min(1.4, (spd / Math.max(120, this.stats.moveSpeed)) * analogScale);
       this.moveEntityWithCollisions((ix / len) * spd * dt, (iy / len) * spd * dt, playerRadius);
+    } else {
+      this.moveSpeedRatio = 0;
     }
   }
 
@@ -1472,25 +1587,35 @@ export class CombatEngine {
     const extraProjs = (hasMulti ? 2 : 0) + this.stats.extraProjectiles;
     const meleeRadiusMult = hasMulti ? 1.25 : 1.0;
 
-    const rect = this.canvas.getBoundingClientRect();
-    const targetX = this.camX - rect.width * 0.5 + this.mouseScreenX;
-    const targetY = this.camY - rect.height * 0.5 + this.mouseScreenY;
+    const cam = this.getCameraTransform();
+    const worldTarget = screenToWorldPoint(this.mouseScreenX, this.mouseScreenY, cam);
+    const targetX = worldTarget.x;
+    const targetY = worldTarget.y;
     const dirX = Math.cos(this.aimAngle);
     const dirY = Math.sin(this.aimAngle);
+
+    if (skill.category === 'SPELL' || skill.category === 'BUFF') {
+      this.castAnimMax = Math.min(0.42, Math.max(0.24, computed.cooldown * 0.45));
+      this.castAnimTimer = this.castAnimMax;
+    } else {
+      this.attackAnimMax = Math.min(0.36, Math.max(0.2, computed.cooldown * 0.6));
+      this.attackAnimTimer = this.attackAnimMax;
+    }
 
     switch (skillId) {
       case 'heavy_strike': {
         sfx.play('swing');
         const range = skill.range * meleeRadiusMult;
-        this.effects.push({
-          kind: 'SLASH',
+        this.skillEffects.push({
+          kind: 'HEAVY_CONE',
           x: this.px,
           y: this.py,
           angle: this.aimAngle,
           radius: range,
           color: skill.color,
-          life: 0.18,
-          maxLife: 0.18,
+          life: 0.24,
+          maxLife: 0.24,
+          supports,
         });
         let hitAny = false;
         for (const e of [...this.enemies]) {
@@ -1519,15 +1644,16 @@ export class CombatEngine {
       case 'whirlwind_slash': {
         sfx.play('swing');
         const range = skill.range * meleeRadiusMult;
-        this.effects.push({
-          kind: 'NOVA',
+        this.skillEffects.push({
+          kind: 'WHIRLWIND_RING',
           x: this.px,
           y: this.py,
-          radius: 26,
+          radius: 30,
           maxRadius: range,
           color: '#DC2626',
-          life: 0.24,
-          maxLife: 0.24,
+          life: 0.3,
+          maxLife: 0.3,
+          supports,
         });
         for (const e of [...this.enemies]) {
           const d = Math.hypot(e.x - this.px, e.y - this.py) || 1;
@@ -1559,15 +1685,16 @@ export class CombatEngine {
         const slamY = this.py + dirY * 95;
         const rad = 118 * meleeRadiusMult;
         this.stampDecal(slamX, slamY, 'SCORCH', 1.45);
-        this.effects.push({
-          kind: 'NOVA',
-          x: slamX,
-          y: slamY,
-          radius: 20,
-          maxRadius: rad,
+        this.skillEffects.push({
+          kind: 'SUNDER_FISSURE',
+          x: this.px,
+          y: this.py,
+          angle: this.aimAngle,
+          radius: 132 * meleeRadiusMult,
           color: '#EF6838',
-          life: 0.34,
-          maxLife: 0.34,
+          life: 0.44,
+          maxLife: 0.44,
+          supports,
         });
         for (const e of [...this.enemies]) {
           if (Math.hypot(e.x - slamX, e.y - slamY) <= rad + e.radius) {
@@ -1593,6 +1720,7 @@ export class CombatEngine {
           this.projectiles.push({
             id: this.nextId('p'),
             fromPlayer: true,
+            skillId: 'twin_shot',
             x: this.px + Math.cos(ang) * 18,
             y: this.py + Math.sin(ang) * 18,
             vx: Math.cos(ang) * 690 * projSpeedMult,
@@ -1617,14 +1745,26 @@ export class CombatEngine {
         const dist = Math.min(skill.range, Math.hypot(targetX - this.px, targetY - this.py));
         const rx = this.px + dirX * dist;
         const ry = this.py + dirY * dist;
+        const rad = 112 * meleeRadiusMult;
         const dmg = this.rollPlayerDamage(computed.damageMult, weaponBonus, computed.extraCrit).damage;
+        this.skillEffects.push({
+          kind: 'RAIN_FALL',
+          x: rx,
+          y: ry,
+          radius: rad,
+          color: '#C89B3C',
+          life: 0.52,
+          maxLife: 0.52,
+          seed: this.elapsedTime * 13,
+          supports,
+        });
         this.telegraphs.push({
           id: this.nextId('ptg'),
           fromPlayer: true,
           kind: 'CIRCLE',
           x: rx,
           y: ry,
-          radius: 112 * meleeRadiusMult,
+          radius: rad,
           delay: 0.42,
           elapsed: 0,
           damage: dmg,
@@ -1640,12 +1780,24 @@ export class CombatEngine {
       case 'venom_flurry': {
         sfx.play('chaos');
         const count = 5 + extraProjs;
+        this.skillEffects.push({
+          kind: 'VENOM_SLASH',
+          x: this.px,
+          y: this.py,
+          angle: this.aimAngle,
+          radius: 46,
+          color: '#22C55E',
+          life: 0.24,
+          maxLife: 0.24,
+          supports,
+        });
         for (let i = 0; i < count; i++) {
           const ang = this.aimAngle + (i - (count - 1) / 2) * 0.13;
           const { damage } = this.rollPlayerDamage(computed.damageMult, weaponBonus, computed.extraCrit);
           this.projectiles.push({
             id: this.nextId('p'),
             fromPlayer: true,
+            skillId: 'venom_flurry',
             x: this.px + Math.cos(ang) * 16,
             y: this.py + Math.sin(ang) * 16,
             vx: Math.cos(ang) * 600 * projSpeedMult,
@@ -1653,7 +1805,7 @@ export class CombatEngine {
             radius: 5,
             damage,
             element: 'CHAOS',
-            color: '#C084FC',
+            color: '#4ADE80',
             life: 0.68,
             pierce: false,
             chainsLeft: hasChain ? 2 : 0,
@@ -1675,6 +1827,7 @@ export class CombatEngine {
           this.projectiles.push({
             id: this.nextId('p'),
             fromPlayer: true,
+            skillId: 'fireball',
             x: this.px + Math.cos(ang) * 20,
             y: this.py + Math.sin(ang) * 20,
             vx: Math.cos(ang) * 530 * projSpeedMult,
@@ -1704,13 +1857,14 @@ export class CombatEngine {
               Math.hypot(a.x - targetX, a.y - targetY) - Math.hypot(b.x - targetX, b.y - targetY)
           );
         if (candidates.length === 0) {
-          this.effects.push({
-            kind: 'CHAIN',
+          this.skillEffects.push({
+            kind: 'ARC_BOLT',
             x: this.px,
             y: this.py,
+            radius: 220,
             color: '#FACC15',
-            life: 0.18,
-            maxLife: 0.18,
+            life: 0.24,
+            maxLife: 0.24,
             points: [
               { x: this.px, y: this.py },
               { x: this.px + dirX * 220, y: this.py + dirY * 220 },
@@ -1745,13 +1899,14 @@ export class CombatEngine {
                 Math.hypot(b.x - targetRef.x, b.y - targetRef.y)
             )[0];
         }
-        this.effects.push({
-          kind: 'CHAIN',
+        this.skillEffects.push({
+          kind: 'ARC_BOLT',
           x: this.px,
           y: this.py,
+          radius: 240,
           color: '#FDE047',
-          life: 0.24,
-          maxLife: 0.24,
+          life: 0.28,
+          maxLife: 0.28,
           points: chainPoints,
         });
         break;
@@ -1761,15 +1916,16 @@ export class CombatEngine {
         sfx.play('frost');
         const rad = skill.range * meleeRadiusMult;
         this.stampDecal(this.px, this.py, 'FROST', 1.6);
-        this.effects.push({
-          kind: 'NOVA',
+        this.skillEffects.push({
+          kind: 'FROST_RING',
           x: this.px,
           y: this.py,
-          radius: 20,
+          radius: 22,
           maxRadius: rad,
           color: '#58A6FF',
-          life: 0.36,
-          maxLife: 0.36,
+          life: 0.4,
+          maxLife: 0.4,
+          supports,
         });
         for (const e of [...this.enemies]) {
           const d = Math.hypot(e.x - this.px, e.y - this.py) || 1;
@@ -1808,6 +1964,7 @@ export class CombatEngine {
           this.projectiles.push({
             id: this.nextId('p'),
             fromPlayer: true,
+            skillId: 'bone_spear',
             x: this.px + Math.cos(ang) * 18,
             y: this.py + Math.sin(ang) * 18,
             vx: Math.cos(ang) * 760 * projSpeedMult,
@@ -2299,11 +2456,12 @@ export class CombatEngine {
 
     if (this.hp <= 0) {
       this.hp = 0;
-      this.ended = true;
+      this.isDying = true;
+      this.deathAnimTimer = 0;
       sfx.setLowHpFilter(false);
       sfx.play('death');
       this.pushHud(true);
-      this.callbacks.onPlayerDeath({
+      this.pendingDeathSummary = {
         actId: this.act.id,
         stage: this.stage,
         waystoneName: this.waystone?.name,
@@ -2312,7 +2470,7 @@ export class CombatEngine {
         damageElement: element,
         xpLost: 0,
         xpLostPct: this.waystone || this.act.id >= 6 ? 10 : 5,
-      });
+      };
     }
   }
 
@@ -3070,6 +3228,18 @@ export class CombatEngine {
         fx.vy *= 0.94;
       }
     }
+    for (let i = this.skillEffects.length - 1; i >= 0; i--) {
+      const sfxInst = this.skillEffects[i];
+      sfxInst.life -= dt;
+      if (sfxInst.life <= 0) {
+        this.skillEffects.splice(i, 1);
+        continue;
+      }
+      if (sfxInst.kind === 'GOLD_TRAIL') {
+        sfxInst.tx = this.px;
+        sfxInst.ty = this.py - 8;
+      }
+    }
   }
 
   private spawnText(x: number, y: number, text: string, color: string, big: boolean): void {
@@ -3124,9 +3294,31 @@ export class CombatEngine {
     } else if (loot.waystone) {
       this.spawnText(loot.x, loot.y - 14, `+ ${loot.waystone.name}`, '#F97316', true);
     } else if (loot.gold) {
+      this.skillEffects.push({
+        kind: 'GOLD_TRAIL',
+        x: loot.x,
+        y: loot.y,
+        tx: this.px,
+        ty: this.py - 8,
+        radius: 5,
+        color: '#FACC15',
+        life: 0.28,
+        maxLife: 0.28,
+      });
       this.spawnText(loot.x, loot.y - 14, `+${loot.gold} 골드`, '#EAB308', false);
     } else if (loot.currency) {
       const meta = CURRENCY_META[loot.currency.kind];
+      this.skillEffects.push({
+        kind: 'GOLD_TRAIL',
+        x: loot.x,
+        y: loot.y,
+        tx: this.px,
+        ty: this.py - 8,
+        radius: 6,
+        color: meta.color,
+        life: 0.32,
+        maxLife: 0.32,
+      });
       this.spawnText(loot.x, loot.y - 14, `+${loot.currency.amount} ${meta.name}`, meta.color, false);
     }
     this.loots.splice(idx, 1);
@@ -3313,7 +3505,7 @@ export class CombatEngine {
     ctx.fillStyle = this.act.palette.floor;
     ctx.fillRect(0, 0, w, h);
 
-    // Directional Screen Shake
+    // Directional Screen Shake & Dynamic Camera Zoom
     let sx = 0;
     let sy = 0;
     if (this.shakeTime > 0) {
@@ -3322,13 +3514,15 @@ export class CombatEngine {
       sx = (this.shakeDirX * this.shakeMag * 0.8 + jitter) * decay;
       sy = (this.shakeDirY * this.shakeMag * 0.8 + jitter) * decay;
     }
-    const offsetX = Math.round(w * 0.5 - this.camX + sx);
-    const offsetY = Math.round(h * 0.5 - this.camY + sy);
+    const cam = this.getCameraTransform(sx, sy);
 
-    ctx.translate(offsetX, offsetY);
+    ctx.translate(w * 0.5 + sx, h * 0.5 + sy);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-cam.camX, -cam.camY);
 
     // [LAYER 1]: Blit Static Terrain & Persistent Battle Decals Offscreen Canvas
     ctx.drawImage(this.decalCanvas, 0, 0);
+    renderEnvProps(ctx, this.envProps, this.elapsedTime, this.act.palette.accent);
 
     // [LAYER 2]: Active Combat Entities
     for (const pool of this.pools) {
@@ -3387,11 +3581,29 @@ export class CombatEngine {
 
     for (const fx of this.effects) {
       if (fx.kind === 'AFTERIMAGE') {
-        const a = (fx.life / fx.maxLife) * 0.45;
-        ctx.fillStyle = hexToRgba(fx.color, a);
-        ctx.beginPath();
-        ctx.arc(fx.x, fx.y, fx.radius ?? 15, 0, Math.PI * 2);
-        ctx.fill();
+        const a = (fx.life / fx.maxLife) * 0.48;
+        renderArchivistRig(ctx, {
+          x: fx.x,
+          y: fx.y,
+          scale: 1.0,
+          aimAngle: fx.angle ?? this.aimAngle,
+          moveAngle: this.moveAngle,
+          moveSpeedRatio: 1.2,
+          elapsedTime: this.elapsedTime,
+          animState: 'DODGE',
+          attackProgress: 0,
+          castProgress: 0,
+          dodgeProgress: fx.dodgeProgress ?? 0.5,
+          hitProgress: 0,
+          deathProgress: 0,
+          levelUpProgress: 0,
+          drinkTimer: 0,
+          drinkFlaskKind: null,
+          appearance: this.appearance,
+          isAfterimage: true,
+          afterimageAlpha: a,
+          afterimageTint: fx.color,
+        });
       }
     }
 
@@ -3402,18 +3614,11 @@ export class CombatEngine {
     this.renderPlayer(ctx);
 
     for (const p of this.projectiles) {
-      ctx.save();
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      renderShapedProjectile(ctx, p, this.elapsedTime);
+    }
+
+    for (const sfxInst of this.skillEffects) {
+      renderSkillEffectInstance(ctx, sfxInst);
     }
 
     this.renderUpperEffects(ctx);
@@ -3421,7 +3626,7 @@ export class CombatEngine {
     ctx.restore();
 
     // [LAYER 3]: Real-Time Dynamic Darkness & Torch/Projectile Light Radius Overlay
-    this.renderDynamicLightingLayer(ctx, w, h, offsetX, offsetY);
+    this.renderDynamicLightingLayer(ctx, w, h, cam);
 
     // Post-FX: Perfect Dodge Chromatic Rim, Low-HP Abyssal Pulse Vignette, Hit Flash
     if (this.chromaticTimer > 0) {
@@ -3470,8 +3675,7 @@ export class CombatEngine {
     mainCtx: CanvasRenderingContext2D,
     viewW: number,
     viewH: number,
-    offsetX: number,
-    offsetY: number
+    cam: CameraTransform
   ): void {
     const scale = 0.5;
     const lw = Math.max(160, Math.floor(viewW * scale));
@@ -3485,16 +3689,18 @@ export class CombatEngine {
 
     lctx.globalCompositeOperation = 'source-over';
     lctx.clearRect(0, 0, lw, lh);
-    // Atmospheric dark fantasy shadow layer (darker during Abyssal Rift!)
-    lctx.fillStyle = riftActive ? 'rgba(6, 2, 14, 0.78)' : 'rgba(5, 4, 9, 0.62)';
+    // Atmospheric dark fantasy shadow layer — raised visibility so floor props and silhouettes read clearly
+    lctx.fillStyle = riftActive ? 'rgba(6, 2, 14, 0.56)' : 'rgba(5, 4, 9, 0.38)';
     lctx.fillRect(0, 0, lw, lh);
 
     // Punch dynamic radial lights using destination-out
     lctx.globalCompositeOperation = 'destination-out';
     const punchLight = (wx: number, wy: number, radius: number, strength = 1) => {
-      const sx = (wx + offsetX) * scale;
-      const sy = (wy + offsetY) * scale;
-      const sr = radius * scale;
+      const sxScreen = (wx - cam.camX) * cam.zoom + viewW * 0.5 + cam.shakeX;
+      const syScreen = (wy - cam.camY) * cam.zoom + viewH * 0.5 + cam.shakeY;
+      const sx = sxScreen * scale;
+      const sy = syScreen * scale;
+      const sr = radius * cam.zoom * scale;
       if (sx + sr < 0 || sx - sr > lw || sy + sr < 0 || sy - sr > lh) return;
       const g = lctx.createRadialGradient(sx, sy, sr * 0.08, sx, sy, sr);
       g.addColorStop(0, `rgba(0,0,0,${strength})`);
@@ -3508,35 +3714,42 @@ export class CombatEngine {
 
     // 1. Exile flickering warm torchlight radius
     const flicker = Math.sin(this.elapsedTime * 11) * 10 + Math.cos(this.elapsedTime * 7) * 6;
-    punchLight(this.px, this.py, 320 + flicker, 1.0);
+    punchLight(this.px, this.py, 340 + flicker, 1.0);
+
+    // 1b. Environment torches & braziers illuminate the battlefield
+    for (const prop of this.envProps) {
+      if (prop.kind === 'TORCH' || prop.kind === 'BRAZIER') {
+        punchLight(prop.x, prop.y - 12, 135, 0.72);
+      }
+    }
 
     // 2. Every flying elemental projectile lights up the floor as it travels!
     for (const p of this.projectiles) {
-      punchLight(p.x, p.y, p.fromPlayer ? 110 : 75, 0.85);
+      punchLight(p.x, p.y, p.fromPlayer ? 115 : 80, 0.85);
     }
 
     // 3. Bosses, Rares, Champions glow faintly through the gloom
     for (const e of this.enemies) {
       if (e.tier === 'ACT_BOSS' || e.tier === 'MID_BOSS') {
-        punchLight(e.x, e.y, 175, 0.85);
+        punchLight(e.x, e.y, 230, 0.95);
       } else if (e.tier === 'RARE' || e.tier === 'CHAMPION') {
-        punchLight(e.x, e.y, 105, 0.65);
+        punchLight(e.x, e.y, 125, 0.72);
       }
     }
 
     // 4. Special Events, Portal, and High-Tier Loot Beams
     if (this.riftEvent && this.riftEvent.state !== 'COMPLETED') {
-      punchLight(this.riftEvent.x, this.riftEvent.y, 170, 0.85);
+      punchLight(this.riftEvent.x, this.riftEvent.y, 175, 0.88);
     }
     if (this.altarEvent && !this.altarEvent.used) {
-      punchLight(this.altarEvent.x, this.altarEvent.y, 130, 0.78);
+      punchLight(this.altarEvent.x, this.altarEvent.y, 135, 0.8);
     }
     if (this.portalActive) {
-      punchLight(this.portalX, this.portalY, 185, 0.95);
+      punchLight(this.portalX, this.portalY, 190, 0.95);
     }
     for (const l of this.loots) {
       if (l.item?.rarity === 'UNIQUE' || l.waystone || l.currency?.kind === 'bloodRelics') {
-        punchLight(l.x, l.y - 20, 120, 0.88);
+        punchLight(l.x, l.y - 20, 130, 0.9);
       }
     }
 
@@ -3544,14 +3757,15 @@ export class CombatEngine {
     mainCtx.drawImage(this.lightCanvas, 0, 0, viewW, viewH);
 
     // Subtle warm amber torch halo around player
-    const pxScreen = this.px + offsetX;
-    const pyScreen = this.py + offsetY;
-    const warm = mainCtx.createRadialGradient(pxScreen, pyScreen, 10, pxScreen, pyScreen, 260);
-    warm.addColorStop(0, 'rgba(255, 195, 110, 0.09)');
+    const pxScreen = (this.px - cam.camX) * cam.zoom + viewW * 0.5 + cam.shakeX;
+    const pyScreen = (this.py - cam.camY) * cam.zoom + viewH * 0.5 + cam.shakeY;
+    const warmR = 250 * cam.zoom;
+    const warm = mainCtx.createRadialGradient(pxScreen, pyScreen, 10, pxScreen, pyScreen, warmR);
+    warm.addColorStop(0, 'rgba(255, 195, 110, 0.08)');
     warm.addColorStop(1, 'rgba(255, 180, 90, 0)');
     mainCtx.fillStyle = warm;
     mainCtx.beginPath();
-    mainCtx.arc(pxScreen, pyScreen, 260, 0, Math.PI * 2);
+    mainCtx.arc(pxScreen, pyScreen, warmR, 0, Math.PI * 2);
     mainCtx.fill();
     mainCtx.restore();
   }
@@ -3689,12 +3903,10 @@ export class CombatEngine {
   private renderLoots(ctx: CanvasRenderingContext2D): void {
     for (const l of this.loots) {
       const rarity = l.item?.rarity;
-      const isHighBeam =
-        rarity === 'UNIQUE' ||
-        rarity === 'RARE' ||
-        !!l.waystone ||
-        l.currency?.kind === 'bloodRelics' ||
-        l.currency?.kind === 'chaosShards';
+      const isUnique =
+        rarity === 'UNIQUE' || !!l.waystone || l.currency?.kind === 'bloodRelics';
+      const isRare = rarity === 'RARE' || l.currency?.kind === 'chaosShards' || l.currency?.kind === 'regalShards';
+      const isMagic = rarity === 'MAGIC' || l.currency?.kind === 'transmuteShards';
 
       const color = l.item
         ? RARITY_META[l.item.rarity].color
@@ -3704,196 +3916,171 @@ export class CombatEngine {
         ? CURRENCY_META[l.currency.kind].color
         : '#EAB308';
 
-      if (isHighBeam) {
-        const isEpic = rarity === 'UNIQUE' || !!l.waystone || l.currency?.kind === 'bloodRelics';
-        const beamH = isEpic ? 190 : 88;
-        const grad = ctx.createLinearGradient(l.x, l.y, l.x, l.y - beamH);
-        grad.addColorStop(0, hexToRgba(color, isEpic ? 0.65 : 0.34));
-        grad.addColorStop(1, hexToRgba(color, 0));
-        ctx.fillStyle = grad;
-        ctx.fillRect(l.x - (isEpic ? 7 : 3), l.y - beamH, isEpic ? 14 : 6, beamH);
+      const beamH = isUnique ? 210 : isRare ? 115 : isMagic ? 64 : 36;
+      const beamW = isUnique ? 18 : isRare ? 10 : 6;
+      const beamAlpha = isUnique ? 0.78 : isRare ? 0.48 : isMagic ? 0.3 : 0.16;
+
+      const grad = ctx.createLinearGradient(l.x, l.y, l.x, l.y - beamH);
+      grad.addColorStop(0, hexToRgba(color, beamAlpha));
+      grad.addColorStop(1, hexToRgba(color, 0));
+      ctx.fillStyle = grad;
+      ctx.fillRect(l.x - beamW * 0.5, l.y - beamH, beamW, beamH);
+
+      if (isUnique) {
+        const ringPulse = 1 + Math.sin(this.elapsedTime * 5) * 0.14;
+        ctx.strokeStyle = hexToRgba(color, 0.9);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(l.x, l.y + 2, 16 * ringPulse, 7 * ringPulse, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(l.x, l.y, rarity === 'UNIQUE' || l.waystone ? 6 : 4, 0, Math.PI * 2);
+      ctx.arc(l.x, l.y, isUnique ? 6.5 : 4.5, 0, Math.PI * 2);
       ctx.fill();
 
       const label = l.item
-        ? l.item.name
+        ? isUnique
+          ? `★ ${l.item.name}`
+          : l.item.name
         : l.waystone
-        ? l.waystone.name
+        ? `★ ${l.waystone.name}`
         : l.currency
         ? `${CURRENCY_META[l.currency.kind].name} x${l.currency.amount}`
         : `${l.gold} 골드`;
 
-      ctx.font = '600 11px "Noto Sans KR", sans-serif';
-      const tw = ctx.measureText(label).width + 14;
-      ctx.fillStyle = 'rgba(11, 10, 14, 0.9)';
-      ctx.fillRect(l.x - tw * 0.5, l.y - 26, tw, 18);
-      ctx.strokeStyle = hexToRgba(color, 0.82);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(l.x - tw * 0.5, l.y - 26, tw, 18);
+      ctx.font = isUnique
+        ? '700 12px "Noto Serif KR", "Noto Sans KR", sans-serif'
+        : '600 11px "Noto Sans KR", sans-serif';
+      const tw = ctx.measureText(label).width + (isUnique ? 20 : 14);
+      const th = isUnique ? 22 : 18;
+      const boxY = l.y - (isUnique ? 32 : 26);
 
-      ctx.fillStyle = color;
+      ctx.fillStyle = isUnique ? 'rgba(38, 15, 8, 0.96)' : 'rgba(11, 10, 14, 0.9)';
+      ctx.fillRect(l.x - tw * 0.5, boxY, tw, th);
+      ctx.strokeStyle = isUnique ? '#FDBA74' : hexToRgba(color, 0.82);
+      ctx.lineWidth = isUnique ? 1.8 : 1;
+      ctx.strokeRect(l.x - tw * 0.5, boxY, tw, th);
+
+      ctx.fillStyle = isUnique ? '#FED7AA' : color;
       ctx.textAlign = 'center';
-      ctx.fillText(label, l.x, l.y - 13);
+      ctx.fillText(label, l.x, boxY + (isUnique ? 15 : 13));
     }
   }
 
   private renderEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity): void {
-    if (e.tier !== 'NORMAL') {
-      const auraColor =
-        e.tier === 'CHAMPION'
-          ? '#3B82F6'
-          : e.tier === 'RARE'
-          ? '#FACC15'
-          : e.accentColor;
-      const pulse = 1 + Math.sin(this.elapsedTime * 5) * 0.08;
-      ctx.strokeStyle = hexToRgba(auraColor, 0.78);
-      ctx.lineWidth = e.tier === 'ACT_BOSS' ? 3 : 2;
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, (e.radius + 7) * pulse, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = hexToRgba(auraColor, 0.15);
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, e.radius + 6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath();
-    ctx.ellipse(e.x, e.y + e.radius * 0.65, e.radius * 0.9, e.radius * 0.45, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = e.hitFlash > 0 ? '#FFFFFF' : e.slowTimer > 0 ? '#60A5FA' : e.color;
-    ctx.beginPath();
-    if (e.role === 'BOSS') {
-      const sides = 8;
-      for (let i = 0; i < sides; i++) {
-        const a = (i / sides) * Math.PI * 2 + this.elapsedTime * 0.6;
-        const r = i % 2 === 0 ? e.radius : e.radius * 0.82;
-        const vx = e.x + Math.cos(a) * r;
-        const vy = e.y + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(vx, vy);
-        else ctx.lineTo(vx, vy);
-      }
-      ctx.closePath();
-    } else {
-      ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
-    }
-    ctx.fill();
-
-    ctx.strokeStyle =
-      e.tier === 'CHAMPION'
-        ? '#60A5FA'
-        : e.tier === 'RARE'
-        ? '#FDE047'
-        : e.role === 'BOSS'
-        ? '#FEF08A'
-        : '#18141E';
-    ctx.lineWidth = e.role === 'BOSS' ? 2.5 : 1.6;
-    ctx.stroke();
-
-    const look = Math.atan2(this.py - e.y, this.px - e.x);
-    const eyeDist = e.radius * 0.45;
-    ctx.fillStyle = e.role === 'BOSS' ? '#FEF08A' : '#F87171';
-    ctx.beginPath();
-    ctx.arc(
-      e.x + Math.cos(look - 0.35) * eyeDist,
-      e.y + Math.sin(look - 0.35) * eyeDist,
-      e.role === 'BOSS' ? 4 : 2.3,
-      0,
-      Math.PI * 2
+    renderDistinctEnemy(
+      ctx,
+      {
+        id: e.id,
+        actId: this.act.id,
+        name: e.name,
+        title: e.title,
+        tier: e.tier,
+        role: e.role,
+        element: e.element,
+        x: e.x,
+        y: e.y,
+        vx: e.vx,
+        vy: e.vy,
+        radius: e.radius,
+        hp: e.hp,
+        maxHp: e.maxHp,
+        color: e.color,
+        accentColor: e.accentColor,
+        modifiers: e.modifiers,
+        hitFlash: e.hitFlash,
+        slowTimer: e.slowTimer,
+        phase: e.phase,
+        chargeActive: Boolean(e.chargeState),
+      },
+      this.px,
+      this.py,
+      this.elapsedTime
     );
-    ctx.arc(
-      e.x + Math.cos(look + 0.35) * eyeDist,
-      e.y + Math.sin(look + 0.35) * eyeDist,
-      e.role === 'BOSS' ? 4 : 2.3,
-      0,
-      Math.PI * 2
-    );
-    ctx.fill();
-
-    if (e.tier !== 'NORMAL' || e.hp < e.maxHp) {
-      const bw = e.role === 'BOSS' ? 66 : e.tier === 'RARE' ? 50 : 34;
-      const bh = e.role === 'BOSS' ? 6 : 4;
-      const bx = e.x - bw * 0.5;
-      const by = e.y - e.radius - 14;
-      ctx.fillStyle = 'rgba(0,0,0,0.75)';
-      ctx.fillRect(bx, by, bw, bh);
-      ctx.fillStyle =
-        e.tier === 'CHAMPION'
-          ? '#3B82F6'
-          : e.tier === 'RARE'
-          ? '#EAB308'
-          : '#DC2626';
-      ctx.fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), bh);
-    }
   }
 
   private renderPlayer(ctx: CanvasRenderingContext2D): void {
-    const r = 16;
-
-    // Codex Legacy Honor Aura if player has discovered 3+ Uniques
-    if (this.stats.legacyDamageBonusPct >= 4.5) {
+    if (this.stats.legacyDamageBonusPct >= 4.5 && !this.isDying) {
       ctx.strokeStyle = 'rgba(200, 155, 60, 0.38)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(this.px, this.py, r + 13 + Math.sin(this.elapsedTime * 3) * 2, 0, Math.PI * 2);
+      ctx.ellipse(
+        this.px,
+        this.py + 14,
+        24 + Math.sin(this.elapsedTime * 3) * 2,
+        10.5,
+        0,
+        0,
+        Math.PI * 2
+      );
       ctx.stroke();
     }
 
-    if (this.perfectDodgeBuffTimer > 0) {
+    if (this.perfectDodgeBuffTimer > 0 && !this.isDying) {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(this.px, this.py, r + 11, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    if (this.aegisWardTimer > 0 || this.flaskBuffTimers[3] > 0) {
-      ctx.strokeStyle = 'rgba(200, 155, 60, 0.78)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(this.px, this.py, r + 8, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    if (this.bloodRageTimer > 0) {
-      ctx.strokeStyle = 'rgba(220, 38, 38, 0.78)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(this.px, this.py, r + 5, 0, Math.PI * 2);
+      ctx.ellipse(this.px, this.py + 14, 22, 9.5, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.beginPath();
-    ctx.ellipse(this.px, this.py + 12, 15, 7, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const animState = resolveCharacterAnimState({
+      isDead: this.isDying || this.hp <= 0,
+      levelUpTimer: this.levelUpAnimTimer,
+      dodgeTimer: this.dodgeTimer,
+      hitFlashTimer: this.playerHitFlash,
+      castAnimTimer: this.castAnimTimer,
+      attackAnimTimer: this.attackAnimTimer,
+      moveSpeedRatio: this.moveSpeedRatio,
+    });
 
-    ctx.save();
-    if (this.dodgeTimer > 0) ctx.globalAlpha = 0.55;
+    renderArchivistRig(ctx, {
+      x: this.px,
+      y: this.py,
+      scale: 1.0,
+      aimAngle: this.aimAngle,
+      moveAngle: this.moveAngle,
+      moveSpeedRatio: this.moveSpeedRatio,
+      elapsedTime: this.elapsedTime,
+      animState,
+      attackProgress:
+        this.attackAnimMax > 0
+          ? Math.max(0, Math.min(1, 1 - this.attackAnimTimer / this.attackAnimMax))
+          : 0,
+      castProgress:
+        this.castAnimMax > 0
+          ? Math.max(0, Math.min(1, 1 - this.castAnimTimer / this.castAnimMax))
+          : 0,
+      dodgeProgress:
+        this.dodgeDuration > 0
+          ? Math.max(0, Math.min(1, 1 - this.dodgeTimer / this.dodgeDuration))
+          : 0,
+      hitProgress:
+        this.playerHitFlash > 0
+          ? Math.max(0, Math.min(1, this.playerHitFlash / 0.26))
+          : 0,
+      deathProgress: Math.max(0, Math.min(1, this.deathAnimTimer / 0.78)),
+      levelUpProgress:
+        this.levelUpAnimMax > 0
+          ? Math.max(0, Math.min(1, this.levelUpAnimTimer / this.levelUpAnimMax))
+          : 0,
+      drinkTimer: this.drinkTimer,
+      drinkFlaskKind: this.drinkFlaskKind,
+      appearance: this.appearance,
+    });
 
-    ctx.fillStyle = this.playerHitFlash > 0 ? '#FCA5A5' : '#2C2634';
-    ctx.beginPath();
-    ctx.arc(this.px, this.py, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle =
-      this.dodgeTimer > 0 ? '#38BDF8' : this.perfectDodgeBuffTimer > 0 ? '#FDE047' : '#C89B3C';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    const tipX = this.px + Math.cos(this.aimAngle) * (r + 12);
-    const tipY = this.py + Math.sin(this.aimAngle) * (r + 12);
-    ctx.strokeStyle = '#E6E0D4';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(this.px + Math.cos(this.aimAngle) * 6, this.py + Math.sin(this.aimAngle) * 6);
-    ctx.lineTo(tipX, tipY);
-    ctx.stroke();
-    ctx.restore();
+    if (!this.isDying) {
+      renderPlayerBuffOverlays(
+        ctx,
+        this.px,
+        this.py,
+        this.elapsedTime,
+        this.bloodRageTimer,
+        this.aegisWardTimer
+      );
+    }
   }
 
   private renderUpperEffects(ctx: CanvasRenderingContext2D): void {
@@ -4071,9 +4258,9 @@ export class CombatEngine {
     this.mouseScreenY = e.clientY - rect.top;
 
     if (e.button === 0) {
-      const wx = this.camX - rect.width * 0.5 + this.mouseScreenX;
-      const wy = this.camY - rect.height * 0.5 + this.mouseScreenY;
-      if (this.tryInteractAtWorldPoint(wx, wy)) {
+      const cam = this.getCameraTransform();
+      const worldPt = screenToWorldPoint(this.mouseScreenX, this.mouseScreenY, cam);
+      if (this.tryInteractAtWorldPoint(worldPt.x, worldPt.y)) {
         return;
       }
       this.mouseDownLeft = true;
@@ -4094,14 +4281,14 @@ export class CombatEngine {
     if (e.cancelable) e.preventDefault();
     const rect = this.canvas.getBoundingClientRect();
 
+    const cam = this.getCameraTransform();
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       const sx = t.clientX - rect.left;
       const sy = t.clientY - rect.top;
-      const wx = this.camX - rect.width * 0.5 + sx;
-      const wy = this.camY - rect.height * 0.5 + sy;
+      const worldPt = screenToWorldPoint(sx, sy, cam);
 
-      if (this.tryInteractAtWorldPoint(wx, wy)) {
+      if (this.tryInteractAtWorldPoint(worldPt.x, worldPt.y)) {
         continue;
       }
 

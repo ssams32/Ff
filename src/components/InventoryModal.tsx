@@ -17,6 +17,7 @@ import {
 import { WEAPON_TYPE_LABELS } from '../game/data/skills';
 import { simulateEquipDelta } from '../game/progression';
 import { encodeBuildCode, exportBuildCardPng } from '../game/exportCard';
+import { ArchivistPreviewCanvas } from './ArchivistPreviewCanvas';
 import {
   Check,
   Copy,
@@ -29,7 +30,6 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import portraitUrl from '../assets/images/exile_portrait_1798545086097.jpg';
 
 interface InventoryModalProps {
   profile: PlayerProfile;
@@ -70,7 +70,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const [selectedRef, setSelectedRef] = useState<{ id: string; equipped: boolean } | null>(
     profile.equipment.weapon ? { id: profile.equipment.weapon.id, equipped: true } : null
   );
-  const [portraitFailed, setPortraitFailed] = useState(false);
   const [altHeld, setAltHeld] = useState(false);
   const [tierToggle, setTierToggle] = useState(false);
   const [benchOption, setBenchOption] = useState<BenchCraftOptionId>('fire_res');
@@ -224,21 +223,16 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           {/* Col 1: Portrait & Derived Stats */}
           <div className="lg:col-span-3 p-5 space-y-4 bg-[#100D14]">
             <div className="flex items-center gap-3">
-              <div className="w-16 h-16 border border-[#5B4930] bg-[#1B1622] shrink-0 overflow-hidden">
-                {!portraitFailed ? (
-                  <img
-                    src={portraitUrl}
-                    alt="추방자 초상화"
-                    referrerPolicy="no-referrer"
-                    onError={() => setPortraitFailed(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-xs text-[#C89B3C]">
-                    EXILE
-                  </div>
-                )}
-              </div>
+              <ArchivistPreviewCanvas
+                profile={profile}
+                width={88}
+                height={108}
+                focusSlot={
+                  selectedItem?.slot === 'weapon' || selectedItem?.slot === 'armor'
+                    ? selectedItem.slot
+                    : null
+                }
+              />
               <div>
                 <div className="font-display text-sm font-semibold text-[#F3EDE2]">
                   {profile.name}

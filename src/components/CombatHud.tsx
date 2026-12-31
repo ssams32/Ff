@@ -184,18 +184,18 @@ export const CombatHud: React.FC<CombatHudProps> = ({
       <div className="flex flex-col gap-1.5 p-2.5 sm:p-4">
         <div className="flex items-start justify-between gap-2 sm:gap-4">
           {/* Top-Left: Act/Waystone & Stage Quota + Resistance readout */}
-          <div className="pointer-events-auto bg-[#110E15]/88 border border-[#2E2836] px-2.5 sm:px-4 py-2 sm:py-2.5 space-y-1 sm:space-y-1.5 min-w-0 flex-1 max-w-[214px] sm:max-w-[300px]">
+          <div className="pointer-events-auto bg-[#110E15]/94 border border-[#3E3548] px-3 sm:px-4 py-2 sm:py-2.5 space-y-1 sm:space-y-1.5 min-w-0 flex-1 max-w-[236px] sm:max-w-[304px] shadow-md">
             {waystone ? (
               <>
                 <div className="flex items-center justify-between gap-1.5">
-                  <span className="font-display text-xs sm:text-sm font-semibold text-[#C084FC] truncate">
+                  <span className="font-display text-xs sm:text-sm font-semibold text-[#D8B4FE] truncate">
                     {waystone.name}
                   </span>
-                  <span className="text-[10px] sm:text-[11px] font-mono-num text-[#FACC15] shrink-0">
+                  <span className="text-[11px] sm:text-xs font-mono-num text-[#FACC15] shrink-0">
                     T{waystone.tier}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-[#B5ABA0] font-mono-num flex-wrap">
+                <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#D6CFC4] font-mono-num flex-wrap">
                   <span>Act {act.id}</span>
                   <span>·</span>
                   <span className="text-[#FACC15]">희귀 +{waystone.rarityBonusPct}%</span>
@@ -204,14 +204,14 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             ) : (
               <>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-display text-xs sm:text-sm font-semibold text-[#F3EDE2] truncate">
+                  <span className="font-display text-[13px] sm:text-sm font-semibold text-[#F5EFE6] truncate">
                     액트 {act.id}. {act.name}
                   </span>
-                  <span className="text-[10.5px] sm:text-xs text-[#C89B3C] whitespace-nowrap shrink-0">
+                  <span className="text-[11px] sm:text-xs font-medium text-[#E5B853] whitespace-nowrap shrink-0">
                     {STAGE_LABELS[stage]}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 text-[10.5px] sm:text-xs text-[#9E9589] font-mono-num">
+                <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#C2B9AC] font-mono-num">
                   <span>권장 Lv.{act.recommendedLevel}</span>
                   <span aria-hidden="true">·</span>
                   <span style={{ color: ELEMENT_LABELS[act.primaryElement].color }}>
@@ -220,9 +220,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 </div>
                 {stage === 'OUTSKIRTS' || stage === 'DEPTHS' ? (
                   <div className="pt-0.5 space-y-1">
-                    <div className="flex items-center justify-between text-[10.5px] sm:text-xs font-mono-num">
-                      <span className="text-[#C2B9AC]">정화</span>
-                      <span className={hud.portalActive ? 'text-[#FACC15]' : 'text-[#E6E0D4]'}>
+                    <div className="flex items-center justify-between text-[11px] sm:text-xs font-mono-num">
+                      <span className="text-[#D6CFC4]">정화</span>
+                      <span className={hud.portalActive ? 'text-[#FACC15]' : 'text-[#F5EFE6]'}>
                         {Math.min(hud.killsInStage, hud.quotaInStage)} / {hud.quotaInStage}
                       </span>
                     </div>
@@ -238,31 +238,31 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                       <button
                         type="button"
                         onClick={onEnterPortal}
-                        className="mt-1 w-full py-1.5 bg-[#C89B3C] text-[#0B0A0D] text-[11px] sm:text-xs font-semibold hover:bg-[#D8AD4E] transition-colors cursor-pointer"
+                        className="mt-1 w-full py-1.5 bg-[#C89B3C] text-[#0B0A0D] text-xs font-semibold hover:bg-[#D8AD4E] transition-colors cursor-pointer"
                       >
                         다음 관문 차원문 진입
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="text-[10.5px] sm:text-xs text-[#FCA5A5] pt-0.5">
+                  <div className="text-[11px] sm:text-xs font-medium text-[#FCA5A5] pt-0.5">
                     보스 결전 · 붉은 장판 회피
                   </div>
                 )}
               </>
             )}
 
-            <div className="pt-1 border-t border-[#2E2836]/80 flex items-center gap-2 sm:gap-3 text-[10px] sm:text-[11px] font-mono-num flex-wrap">
-              <span className={stats.fireRes < 0 ? 'text-[#F87171]' : 'text-[#EF6838]'}>
+            <div className="pt-1 border-t border-[#3E3548]/80 flex items-center gap-2 sm:gap-3 text-[11px] font-mono-num flex-wrap">
+              <span className={stats.fireRes < 0 ? 'text-[#F87171]' : 'text-[#FB923C]'}>
                 화 {stats.fireRes}%
               </span>
-              <span className={stats.coldRes < 0 ? 'text-[#F87171]' : 'text-[#58A6FF]'}>
+              <span className={stats.coldRes < 0 ? 'text-[#F87171]' : 'text-[#7DD3FC]'}>
                 냉 {stats.coldRes}%
               </span>
-              <span className={stats.lightningRes < 0 ? 'text-[#F87171]' : 'text-[#FACC15]'}>
+              <span className={stats.lightningRes < 0 ? 'text-[#F87171]' : 'text-[#FDE047]'}>
                 번 {stats.lightningRes}%
               </span>
-              <span className={stats.chaosRes < 0 ? 'text-[#F87171]' : 'text-[#C084FC]'}>
+              <span className={stats.chaosRes < 0 ? 'text-[#F87171]' : 'text-[#D8B4FE]'}>
                 혼 {stats.chaosRes}%
               </span>
             </div>
@@ -429,29 +429,29 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         )}
 
         {/* Compact Mobile Bottom Status & Flask Strip (< md) */}
-        <div className="pointer-events-auto md:hidden bg-[#0F0C13]/95 border-t border-[#2E2836] px-2.5 py-2 space-y-1.5">
+        <div className="pointer-events-auto md:hidden bg-[#0F0C13]/96 border-t border-[#3E3548] px-2 py-2 space-y-1.5">
           <div className="grid grid-cols-2 gap-2">
-            <div className="relative h-5 bg-[#1E0E13] border border-[#59343B] overflow-hidden flex items-center justify-between px-2 text-[10.5px] font-mono-num">
+            <div className="relative h-6 bg-[#1E0E13] border border-[#73424B] overflow-hidden flex items-center justify-between px-2.5 text-xs font-mono-num">
               <div
                 className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#991B1B] to-[#DC2626] transition-[width] duration-100"
                 style={{ width: `${hpPct}%` }}
               />
-              <span className="relative z-10 font-semibold text-white">HP</span>
-              <span className="relative z-10 text-white">
+              <span className="relative z-10 font-bold text-white drop-shadow">HP</span>
+              <span className="relative z-10 font-semibold text-white drop-shadow">
                 {hud.hp}/{hud.maxHp}
               </span>
             </div>
-            <div className="relative h-5 bg-[#0C1426] border border-[#38496B] overflow-hidden flex items-center justify-between px-2 text-[10.5px] font-mono-num">
+            <div className="relative h-6 bg-[#0C1426] border border-[#495F8A] overflow-hidden flex items-center justify-between px-2.5 text-xs font-mono-num">
               {stats.keystones.bloodMagic ? (
-                <span className="relative z-10 text-[#FCA5A5] mx-auto">피의 마법</span>
+                <span className="relative z-10 font-semibold text-[#FCA5A5] mx-auto">피의 마법</span>
               ) : (
                 <>
                   <div
                     className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#1D4ED8] to-[#3B82F6] transition-[width] duration-100"
                     style={{ width: `${mpPct}%` }}
                   />
-                  <span className="relative z-10 font-semibold text-white">MP</span>
-                  <span className="relative z-10 text-white">
+                  <span className="relative z-10 font-bold text-white drop-shadow">MP</span>
+                  <span className="relative z-10 font-semibold text-white drop-shadow">
                     {hud.mana}/{hud.maxMana}
                   </span>
                 </>
@@ -459,8 +459,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex items-center gap-0.5 shrink-0">
               {profile.flasks.map((flask, idx) => {
                 const live = hud.flasks[idx] ?? {
                   currentCharges: flask.currentCharges,
@@ -483,20 +483,20 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                     type="button"
                     onClick={() => onUseFlask(idx)}
                     aria-label={flask.name}
-                    className={`relative w-9 h-8 border bg-[#16121C] overflow-hidden flex items-center justify-between px-1 text-[10px] font-mono-num cursor-pointer ${
+                    className={`relative w-8 h-8 border bg-[#16121C] overflow-hidden flex items-center justify-between px-1 text-[11px] font-mono-num cursor-pointer ${
                       live.activeRemaining > 0
                         ? 'border-[#FACC15]'
                         : canUse
-                        ? 'border-[#453B52]'
-                        : 'border-[#25202D] opacity-55'
+                        ? 'border-[#544763]'
+                        : 'border-[#25202D] opacity-60'
                     }`}
                   >
                     <div
-                      className="absolute bottom-0 left-0 right-0 opacity-70"
+                      className="absolute bottom-0 left-0 right-0 opacity-75"
                       style={{ height: `${fillPct}%`, backgroundColor: flaskColor }}
                     />
-                    <span className="relative z-10 font-bold text-white">{idx + 1}</span>
-                    <span className="relative z-10 text-[9px] text-white/90">
+                    <span className="relative z-10 font-bold text-white drop-shadow">{idx + 1}</span>
+                    <span className="relative z-10 text-[10px] font-semibold text-white drop-shadow">
                       {Math.floor(live.currentCharges / flask.chargesPerUse)}
                     </span>
                   </button>
@@ -504,49 +504,49 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               })}
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
                 onClick={() => onOpenPanel('INVENTORY')}
-                className="px-1.5 py-1 border border-[#2E2836] bg-[#16121C] text-[10px] text-[#E6E0D4] flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
+                className="px-1.5 py-1.5 border border-[#3E3548] bg-[#191521] text-[10.5px] font-medium text-[#F5EFE6] flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
               >
-                <Backpack className="w-3 h-3 text-[#C89B3C] shrink-0" />
+                <Backpack className="w-3 h-3 text-[#E5B853] shrink-0" />
                 <span>장비</span>
               </button>
               <button
                 type="button"
                 onClick={() => onOpenPanel('PASSIVE')}
-                className={`px-1.5 py-1 border bg-[#16121C] text-[10px] flex items-center gap-0.5 whitespace-nowrap cursor-pointer ${
+                className={`px-1.5 py-1.5 border bg-[#191521] text-[10.5px] font-medium flex items-center gap-0.5 whitespace-nowrap cursor-pointer ${
                   profile.passivePoints > 0
                     ? 'border-[#C89B3C] text-[#FDE047]'
-                    : 'border-[#2E2836] text-[#E6E0D4]'
+                    : 'border-[#3E3548] text-[#F5EFE6]'
                 }`}
               >
-                <GitFork className="w-3 h-3 text-[#C89B3C] shrink-0" />
+                <GitFork className="w-3 h-3 text-[#E5B853] shrink-0" />
                 <span>패시브{profile.passivePoints > 0 ? `+${profile.passivePoints}` : ''}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onOpenPanel('SKILLS')}
-                className="px-1.5 py-1 border border-[#2E2836] bg-[#16121C] text-[10px] text-[#E6E0D4] flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
+                className="px-1.5 py-1.5 border border-[#3E3548] bg-[#191521] text-[10.5px] font-medium text-[#F5EFE6] flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
               >
-                <Sparkles className="w-3 h-3 text-[#60A5FA] shrink-0" />
+                <Sparkles className="w-3 h-3 text-[#7DD3FC] shrink-0" />
                 <span>스킬</span>
               </button>
               <button
                 type="button"
                 onClick={() => onOpenPanel('MAP')}
-                className="px-1.5 py-1 border border-[#2E2836] bg-[#16121C] text-[10px] text-[#E6E0D4] flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
+                className="px-1.5 py-1.5 border border-[#3E3548] bg-[#191521] text-[10.5px] font-medium text-[#F5EFE6] flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
               >
-                <Compass className="w-3 h-3 text-[#C89B3C] shrink-0" />
+                <Compass className="w-3 h-3 text-[#E5B853] shrink-0" />
                 <span>지도</span>
               </button>
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[10px] font-mono-num text-[#9E9589]">
+          <div className="flex items-center justify-between text-[11px] font-mono-num text-[#C2B9AC]">
             <span>
-              <strong className="text-[#E6E0D4]">Lv.{profile.level}</strong> ({xpPct.toFixed(0)}%)
+              <strong className="text-[#F5EFE6]">Lv.{profile.level}</strong> ({xpPct.toFixed(0)}%)
             </span>
             <span>
               {profile.gold.toLocaleString()}G · 변성 {profile.currencies.transmuteShards} · 혼돈{' '}

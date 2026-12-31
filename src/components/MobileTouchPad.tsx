@@ -152,17 +152,17 @@ export const MobileTouchPad: React.FC<MobileTouchPadProps> = ({
               style={{ height: `${cdPct}%` }}
             />
           )}
-          <span className="relative z-10 text-[9px] font-mono-num text-[#C89B3C]">
+          <span className="relative z-10 text-[10px] font-mono-num font-semibold text-[#E5B853]">
             {labelOverride ?? slot}
           </span>
           <span
-            className="relative z-10 text-[11px] font-semibold leading-tight px-1 truncate max-w-full"
+            className="relative z-10 text-xs font-bold leading-tight px-1 truncate max-w-full drop-shadow"
             style={{ color: sk.color }}
           >
             {sk.name.slice(0, 4)}
           </span>
           {calc.manaCost > 0 && (
-            <span className="relative z-10 text-[8.5px] font-mono-num text-[#B5ABA0]">
+            <span className="relative z-10 text-[9.5px] font-mono-num text-[#D6CFC4]">
               {onCd ? `${cd.remaining.toFixed(1)}s` : `${calc.manaCost}`}
             </span>
           )}
@@ -193,14 +193,14 @@ export const MobileTouchPad: React.FC<MobileTouchPadProps> = ({
             style={{ height: `${cdPct}%` }}
           />
         )}
-        <span className="relative z-10 text-[9px] font-mono-num text-[#9E9589]">{slot}</span>
+        <span className="relative z-10 text-[10px] font-mono-num font-semibold text-[#C2B9AC]">{slot}</span>
         <span
-          className="relative z-10 text-[10px] font-semibold leading-tight truncate max-w-full px-1"
+          className="relative z-10 text-[11px] font-bold leading-tight truncate max-w-full px-1 drop-shadow"
           style={{ color: sk.color }}
         >
           {sk.name.slice(0, 3)}
         </span>
-        <span className="relative z-10 text-[8px] font-mono-num text-[#C2B9AC]">
+        <span className="relative z-10 text-[9px] font-mono-num text-[#E6E0D4]">
           {onCd ? `${cd.remaining.toFixed(1)}s` : calc.manaCost > 0 ? `${calc.manaCost}` : ''}
         </span>
       </button>
@@ -327,8 +327,8 @@ export const MobileTouchPad: React.FC<MobileTouchPadProps> = ({
                 }}
               />
             )}
-            <span className="relative z-10 text-[10px] font-semibold text-[#F3EDE2]">회피</span>
-            <span className="relative z-10 text-[8px] font-mono-num text-[#7DD3FC]">
+            <span className="relative z-10 text-[11px] font-bold text-[#F5EFE6]">회피</span>
+            <span className="relative z-10 text-[9px] font-mono-num font-medium text-[#7DD3FC]">
               {dodgeReady ? '무적' : `${hud.dodgeCooldownRemaining.toFixed(1)}s`}
             </span>
           </button>
