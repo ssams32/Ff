@@ -47,11 +47,15 @@ import {
 import { sfx } from '../audio';
 import {
   CharacterAppearance,
+  SectorIndex16,
+  SpriteDirectionIndex8,
+  resolve16WayDirection,
   resolveCharacterAnimState,
   resolveCharacterAppearance,
+  stepAngleToward,
 } from '../characterAppearance';
 import { renderArchivistRig } from './characterRenderer';
-import { preloadAllSprites } from './spriteRegistry';
+import { isActFloorTextureReady, preloadAllSprites } from './spriteRegistry';
 import {
   EnvProp,
   bakeActTerrain,
@@ -114,6 +118,8 @@ interface EnemyEntity {
     vy: number;
     timeLeft: number;
   };
+  walkPhase: number;
+  facingX: 1 | -1;
   modTimer: number;
   fromRift?: boolean;
 }
@@ -243,6 +249,7 @@ export class CombatEngine {
   // Layer 1: Offscreen Terrain & Persistent Decal Canvas
   private decalCanvas: HTMLCanvasElement;
   private decalCtx: CanvasRenderingContext2D;
+  private terrainTextureBaked = false;
   // Layer 3: Dynamic Darkness & Real-Time Light Radius Offscreen Canvas
   private lightCanvas: HTMLCanvasElement;
   private lightCtx: CanvasRenderingContext2D;
@@ -346,7 +353,13 @@ export class CombatEngine {
   private deathAnimTimer = 0;
   private isDying = false;
   private pendingDeathSummary: DeathSummary | null = null;
-  private moveAngle = 0;
+  private moveAngle = Math.PI * 0.5;
+  private locomotionAngle = Math.PI * 0.5;
+  private walkPhase = 0;
+  private prevSector16: SectorIndex16 | null = 4;
+  private prevDirIndex8: SpriteDirectionIndex8 | null = 2;
+  private playerKbVx = 0;
+  private playerKbVy = 0;
   private moveSpeedRatio = 0;
   private camZoom = 1.38;
 
@@ -764,7 +777,7 @@ export class CombatEngine {
   // ==================== LAYER 1: PERSISTENT TERRAIN & DECALS ====================
 
   private bakeStaticTerrainToLayer1(): void {
-    bakeActTerrain(this.decalCtx, this.act, WORLD_W, WORLD_H);
+    this.terrainTextureBaked = bakeActTerrain(this.decalCtx, this.act, WORLD_W, WORLD_H);
   }
 
   private stampDecal(
@@ -979,6 +992,8 @@ export class CombatEngine {
       patterns: def.patterns,
       phase2Patterns: def.phase2Patterns,
       bossDef: def,
+      walkPhase: 0,
+      facingX: this.px < bossSpawn.boss.x ? -1 : 1,
       modTimer: 0,
     };
     this.enemies.push(boss);
@@ -1055,6 +1070,8 @@ export class CombatEngine {
         hitFlash: 0,
         slowTimer: 0,
         phase: 1,
+        walkPhase: Math.random() * Math.PI * 2,
+        facingX: this.px < cx ? -1 : 1,
         modTimer: 2.6,
         fromRift,
       });
@@ -1139,6 +1156,8 @@ export class CombatEngine {
       hitFlash: 0,
       slowTimer: 0,
       phase: 1,
+      walkPhase: Math.random() * Math.PI * 2,
+      facingX: this.px < x ? -1 : 1,
       modTimer: 3.2 + Math.random() * 1.5,
       fromRift,
     });
@@ -1357,17 +1376,39 @@ export class CombatEngine {
 
   private updatePlayerMovement(dt: number): void {
     const playerRadius = 16;
+    if (Math.hypot(this.playerKbVx, this.playerKbVy) > 3) {
+      this.moveEntityWithCollisions(this.playerKbVx * dt, this.playerKbVy * dt, playerRadius);
+      const kbDecay = Math.exp(-14 * dt);
+      this.playerKbVx *= kbDecay;
+      this.playerKbVy *= kbDecay;
+    } else {
+      this.playerKbVx = 0;
+      this.playerKbVy = 0;
+    }
+
     if (this.dodgeTimer > 0) {
+      const prevX = this.px;
+      const prevY = this.py;
       this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
       this.moveSpeedRatio = 1.4;
       this.moveAngle = Math.atan2(this.dodgeVy, this.dodgeVx);
+      this.locomotionAngle = stepAngleToward(this.locomotionAngle, this.moveAngle, 26 * dt);
       this.moveEntityWithCollisions(this.dodgeVx * dt, this.dodgeVy * dt, playerRadius);
+      const dodgeMoved = Math.hypot(this.px - prevX, this.py - prevY);
+      this.walkPhase = (this.walkPhase + dodgeMoved / 20.5) % 8;
+      const resolved = resolve16WayDirection(
+        this.locomotionAngle,
+        this.prevSector16,
+        this.prevDirIndex8
+      );
+      this.prevSector16 = resolved.sector16;
+      this.prevDirIndex8 = resolved.primary.dirIndex8;
       if (Math.random() < 0.72) {
         this.effects.push({
           kind: 'AFTERIMAGE',
           x: this.px,
           y: this.py,
-          angle: this.aimAngle,
+          angle: this.locomotionAngle,
           radius: playerRadius,
           color: this.chromaticTimer > 0 ? '#38BDF8' : '#E5C77B',
           life: 0.26,
@@ -1386,12 +1427,28 @@ export class CombatEngine {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
 
     if (ix !== 0 || iy !== 0) {
+      const prevX = this.px;
+      const prevY = this.py;
       const len = Math.hypot(ix, iy);
       const analogScale = Math.min(1, len);
       const spd = this.getEffectiveMoveSpeed() * analogScale;
       this.moveAngle = Math.atan2(iy, ix);
-      this.moveSpeedRatio = Math.min(1.4, (spd / Math.max(120, this.stats.moveSpeed)) * analogScale);
+      this.locomotionAngle = stepAngleToward(this.locomotionAngle, this.moveAngle, 18 * dt);
       this.moveEntityWithCollisions((ix / len) * spd * dt, (iy / len) * spd * dt, playerRadius);
+      const actualMoved = Math.hypot(this.px - prevX, this.py - prevY);
+      const actualSpeed = dt > 0.0001 ? actualMoved / dt : 0;
+      this.moveSpeedRatio = Math.min(
+        1.4,
+        actualSpeed / Math.max(120, this.stats.moveSpeed)
+      );
+      this.walkPhase = (this.walkPhase + actualMoved / 20.5) % 8;
+      const resolved = resolve16WayDirection(
+        this.locomotionAngle,
+        this.prevSector16,
+        this.prevDirIndex8
+      );
+      this.prevSector16 = resolved.sector16;
+      this.prevDirIndex8 = resolved.primary.dirIndex8;
     } else {
       this.moveSpeedRatio = 0;
     }
@@ -1600,6 +1657,16 @@ export class CombatEngine {
     } else {
       this.attackAnimMax = Math.min(0.36, Math.max(0.2, computed.cooldown * 0.6));
       this.attackAnimTimer = this.attackAnimMax;
+    }
+    if (this.moveSpeedRatio <= 0.08 && skill.category !== 'BUFF') {
+      this.locomotionAngle = this.aimAngle;
+      const resolved = resolve16WayDirection(
+        this.locomotionAngle,
+        this.prevSector16,
+        this.prevDirIndex8
+      );
+      this.prevSector16 = resolved.sector16;
+      this.prevDirIndex8 = resolved.primary.dirIndex8;
     }
 
     switch (skillId) {
@@ -2446,6 +2513,8 @@ export class CombatEngine {
     const kickY = attacker ? (this.py - attacker.y) / (Math.hypot(this.px - attacker.x, this.py - attacker.y) || 1) : 1;
     this.lastHitFromX = -kickX;
     this.lastHitFromY = -kickY;
+    this.playerKbVx += kickX * 195;
+    this.playerKbVy += kickY * 195;
     this.triggerShake(0.16, 6.5, kickX, kickY);
     sfx.play('playerHit');
     this.spawnText(this.px, this.py - 28, `-${finalDmg}`, '#FB7185', finalDmg > this.stats.maxHp * 0.2);
@@ -2474,6 +2543,29 @@ export class CombatEngine {
     }
   }
 
+  private finalizeEnemyLocomotion(
+    e: EnemyEntity,
+    locoStartX: number,
+    locoStartY: number,
+    dt: number
+  ): void {
+    const instVx = dt > 0.0001 ? (e.x - locoStartX) / dt : 0;
+    const instVy = dt > 0.0001 ? (e.y - locoStartY) / dt : 0;
+    const blend = 1 - Math.exp(-16 * dt);
+    e.vx += (instVx - e.vx) * blend;
+    e.vy += (instVy - e.vy) * blend;
+
+    const stepDist = Math.hypot(e.x - locoStartX, e.y - locoStartY);
+    const strideUnit = e.tier === 'ACT_BOSS' ? 24 : e.tier === 'MID_BOSS' ? 19 : 14;
+    e.walkPhase += stepDist / strideUnit;
+
+    if (Math.abs(instVx) > 14) {
+      e.facingX = instVx < 0 ? -1 : 1;
+    } else if (Math.hypot(instVx, instVy) < 8 && Math.abs(this.px - e.x) > 12) {
+      e.facingX = this.px < e.x ? -1 : 1;
+    }
+  }
+
   private updateEnemies(dt: number): void {
     const wsExtraProj = this.hasWaystoneMod('extra_proj') ? 2 : 0;
 
@@ -2484,12 +2576,14 @@ export class CombatEngine {
       if (e.attackCd > 0) e.attackCd -= dt;
       if (e.specialCd > 0) e.specialCd -= dt;
 
-      // Apply knockback decay
       if (Math.abs(e.kbX) > 2 || Math.abs(e.kbY) > 2) {
         this.moveEnemyWithCollisions(e, e.kbX * dt, e.kbY * dt);
         e.kbX *= Math.exp(-10 * dt);
         e.kbY *= Math.exp(-10 * dt);
       }
+
+      const locoStartX = e.x;
+      const locoStartY = e.y;
 
       if (e.modifiers.includes('regenerating')) {
         e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.022 * dt);
@@ -2579,6 +2673,7 @@ export class CombatEngine {
         if (e.chargeState.timeLeft <= 0) {
           e.chargeState = undefined;
         }
+        this.finalizeEnemyLocomotion(e, locoStartX, locoStartY, dt);
         continue;
       }
 
@@ -2601,6 +2696,7 @@ export class CombatEngine {
           const hasteCd = this.hasWaystoneMod('enemy_haste') ? 0.8 : 1.0;
           e.specialCd = (e.phase === 2 ? 2.1 : 2.8) * hasteCd;
         }
+        this.finalizeEnemyLocomotion(e, locoStartX, locoStartY, dt);
         continue;
       }
 
@@ -2702,6 +2798,8 @@ export class CombatEngine {
           e.attackCd = e.modifiers.includes('hasted') ? 1.25 : 1.75;
         }
       }
+
+      this.finalizeEnemyLocomotion(e, locoStartX, locoStartY, dt);
     }
   }
 
@@ -3521,6 +3619,9 @@ export class CombatEngine {
     ctx.translate(-cam.camX, -cam.camY);
 
     // [LAYER 1]: Blit Static Terrain & Persistent Battle Decals Offscreen Canvas
+    if (!this.terrainTextureBaked && isActFloorTextureReady(this.act.id)) {
+      this.bakeStaticTerrainToLayer1();
+    }
     ctx.drawImage(this.decalCanvas, 0, 0);
     renderEnvProps(ctx, this.envProps, this.elapsedTime, this.act.palette.accent);
 
@@ -3587,8 +3688,9 @@ export class CombatEngine {
           y: fx.y,
           scale: 1.0,
           aimAngle: fx.angle ?? this.aimAngle,
-          moveAngle: this.moveAngle,
+          moveAngle: fx.angle ?? this.locomotionAngle,
           moveSpeedRatio: 1.2,
+          walkPhase: this.walkPhase,
           elapsedTime: this.elapsedTime,
           animState: 'DODGE',
           attackProgress: 0,
@@ -3994,6 +4096,8 @@ export class CombatEngine {
         slowTimer: e.slowTimer,
         phase: e.phase,
         chargeActive: Boolean(e.chargeState),
+        walkPhase: e.walkPhase,
+        facingX: e.facingX,
       },
       this.px,
       this.py,
@@ -4036,13 +4140,23 @@ export class CombatEngine {
       moveSpeedRatio: this.moveSpeedRatio,
     });
 
+    const resolvedDirection = resolve16WayDirection(
+      this.locomotionAngle,
+      this.prevSector16,
+      this.prevDirIndex8
+    );
+
     renderArchivistRig(ctx, {
       x: this.px,
       y: this.py,
       scale: 1.0,
       aimAngle: this.aimAngle,
-      moveAngle: this.moveAngle,
+      moveAngle: this.locomotionAngle,
       moveSpeedRatio: this.moveSpeedRatio,
+      walkPhase: this.walkPhase,
+      resolvedDirection,
+      hitRecoilX: -this.lastHitFromX,
+      hitRecoilY: -this.lastHitFromY,
       elapsedTime: this.elapsedTime,
       animState,
       attackProgress:

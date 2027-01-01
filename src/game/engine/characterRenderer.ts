@@ -1,18 +1,26 @@
 import {
   CharacterAnimState,
   CharacterAppearance,
+  DirectionalSpritePose,
   HelmStyle,
+  Resolved16WayDirection,
   WeaponVisualSpec,
+  resolve16WayDirection,
   resolveFacingDirection,
 } from '../characterAppearance';
 import { FlaskKind } from '../types';
 import { ARCHIVIST_VISUAL_HEIGHT_WORLD } from './cameraMath';
 import {
+  PlayerSpriteKey,
   SPRITE_SPECS,
   SpriteImageLookup,
   SpriteSpec,
+  WALK_FRAMES_BY_DIR,
+  WeightedSpriteLayer,
+  drawBlendedSpritesWithOptionalTint,
   drawSpriteWithOptionalTint,
   getLoadedSprite,
+  resolveDirectionalWalkSpritePair,
   resolvePlayerSpriteKey,
 } from './spriteRegistry';
 
@@ -23,6 +31,10 @@ export interface ArchivistRenderPose {
   aimAngle: number;
   moveAngle: number;
   moveSpeedRatio: number;
+  walkPhase?: number;
+  resolvedDirection?: Resolved16WayDirection;
+  hitRecoilX?: number;
+  hitRecoilY?: number;
   elapsedTime: number;
   animState: CharacterAnimState;
   attackProgress: number;
@@ -39,6 +51,21 @@ export interface ArchivistRenderPose {
   isAfterimage?: boolean;
   afterimageAlpha?: number;
   afterimageTint?: string;
+}
+
+export interface ArchivistKinematics {
+  groundOffsetX: number;
+  groundOffsetY: number;
+  shadowAnchorX: number;
+  shadowAnchorY: number;
+  bodyAnchorX: number;
+  bodyAnchorY: number;
+  bodyLiftY: number;
+  shadowScale: number;
+  tilt: number;
+  scaleX: number;
+  scaleY: number;
+  effectiveWalkPhase: number;
 }
 
 const FOOT_LOCAL_Y = 16;
@@ -69,6 +96,249 @@ function resolveEquipmentGlow(appearance: CharacterAppearance): {
   return { color: null, strength: 0 };
 }
 
+export function computeArchivistKinematics(pose: ArchivistRenderPose): ArchivistKinematics {
+  const {
+    aimAngle,
+    moveAngle,
+    moveSpeedRatio,
+    walkPhase,
+    hitRecoilX,
+    hitRecoilY,
+    elapsedTime,
+    animState,
+    attackProgress,
+    castProgress,
+    hitProgress,
+    appearance,
+  } = pose;
+
+  const effectiveWalkPhase =
+    walkPhase !== undefined
+      ? ((walkPhase % 8) + 8) % 8
+      : (Math.max(0, elapsedTime) * 11.5 * Math.max(0.35, moveSpeedRatio)) % 8;
+
+  let groundOffsetX = 0;
+  let groundOffsetY = 0;
+  let bodyLiftY = 0;
+  let tilt = 0;
+  let scaleX = 1;
+  let scaleY = 1;
+
+  if (animState === 'IDLE') {
+    const breathe = Math.sin(elapsedTime * 2.7);
+    scaleY = 1 + breathe * 0.014;
+    scaleX = 1 - breathe * 0.008;
+  } else if (animState === 'MOVE') {
+    const clampedSpeed = Math.min(1.25, Math.max(0, moveSpeedRatio));
+    const stepSin = Math.abs(Math.sin((effectiveWalkPhase / 8) * Math.PI * 2));
+    const plant = (1 - stepSin) * clampedSpeed;
+    bodyLiftY = stepSin > 0 && clampedSpeed > 0 ? -stepSin * 3.5 * clampedSpeed : 0;
+    scaleY = 1 - plant * 0.018 + stepSin * clampedSpeed * 0.012;
+    scaleX = 1 + plant * 0.012 - stepSin * clampedSpeed * 0.008;
+    const horizSign = Math.cos(moveAngle);
+    tilt = horizSign * 0.036 * clampedSpeed;
+  } else if (animState === 'DODGE') {
+    const horizSign = Math.cos(moveAngle) < -0.05 ? -1 : 1;
+    bodyLiftY = -1.4 * Math.sin(Math.max(0, Math.min(1, pose.dodgeProgress)) * Math.PI);
+    scaleY = 0.91;
+    scaleX = 1.07;
+    tilt = horizSign * 0.08;
+  } else if (animState === 'ATTACK') {
+    const p = Math.max(0, Math.min(1, attackProgress));
+    const lungeEnvelope =
+      p < 0.32
+        ? Math.sin((p / 0.32) * (Math.PI * 0.5))
+        : Math.pow(Math.max(0, 1 - (p - 0.32) / 0.68), 1.55);
+    const isMelee =
+      appearance.weapon.type === 'SWORD' || appearance.weapon.type === 'DAGGER';
+    const lungeDist = isMelee ? 14.5 : 6.2;
+    groundOffsetX += Math.cos(aimAngle) * lungeDist * lungeEnvelope;
+    groundOffsetY += Math.sin(aimAngle) * lungeDist * 0.72 * lungeEnvelope;
+    bodyLiftY = isMelee ? -1.6 * lungeEnvelope : -0.8 * lungeEnvelope;
+    const aimSign = Math.cos(aimAngle) < -0.05 ? -1 : 1;
+    tilt = aimSign * 0.068 * lungeEnvelope;
+    scaleX = 1 + 0.025 * lungeEnvelope;
+    scaleY = 1 - 0.018 * lungeEnvelope;
+  } else if (animState === 'CAST' || animState === 'LEVEL_UP') {
+    const lift =
+      animState === 'LEVEL_UP'
+        ? 1
+        : Math.sin(Math.max(0, Math.min(1, castProgress)) * Math.PI);
+    bodyLiftY = -3.2 * lift;
+    scaleY = 1 + 0.018 * lift;
+  }
+
+  if (animState === 'HIT' || hitProgress > 0.02) {
+    const hp = Math.max(0, Math.min(1, hitProgress));
+    const rawRx = hitRecoilX ?? -Math.cos(aimAngle);
+    const rawRy = hitRecoilY ?? -Math.sin(aimAngle);
+    const rLen = Math.hypot(rawRx, rawRy) || 1;
+    const rx = rawRx / rLen;
+    const ry = rawRy / rLen;
+    const recoilPush = Math.sin(hp * Math.PI) * 6.8;
+    const shudder = Math.sin(hp * Math.PI * 7.5) * hp * 4.4;
+    groundOffsetX += rx * recoilPush - ry * shudder * 0.62 + rx * shudder * 0.42;
+    groundOffsetY += ry * recoilPush * 0.72 + rx * shudder * 0.36;
+    tilt += (rx >= 0 ? 1 : -1) * 0.075 * hp + shudder * 0.012;
+  }
+
+  const liftAmount = Math.max(0, -bodyLiftY);
+  const shadowScale = Math.max(0.76, 1 - liftAmount * 0.038);
+  const shadowAnchorX = groundOffsetX;
+  const shadowAnchorY = FOOT_LOCAL_Y + groundOffsetY;
+  const bodyAnchorX = groundOffsetX;
+  const bodyAnchorY = shadowAnchorY + bodyLiftY;
+
+  return {
+    groundOffsetX,
+    groundOffsetY,
+    shadowAnchorX,
+    shadowAnchorY,
+    bodyAnchorX,
+    bodyAnchorY,
+    bodyLiftY,
+    shadowScale,
+    tilt,
+    scaleX,
+    scaleY,
+    effectiveWalkPhase,
+  };
+}
+
+function resolveIdleKeyForDir(
+  dirPose: DirectionalSpritePose,
+  pose: ArchivistRenderPose
+): { key: PlayerSpriteKey; flipX: 1 | -1 } {
+  if (dirPose.baseDir === 'FRONT') {
+    return {
+      key: resolvePlayerSpriteKey({
+        animState: 'IDLE',
+        weaponType: pose.appearance.weapon.type,
+        armorTier: pose.appearance.armor.tier,
+        hasEquippedWeapon: pose.appearance.weapon.equipped,
+        hasEquippedArmor: pose.appearance.armor.rarity !== null,
+        elapsedTime: pose.elapsedTime,
+        baseDir: 'FRONT',
+      }),
+      flipX: 1,
+    };
+  }
+  return {
+    key: WALK_FRAMES_BY_DIR[dirPose.baseDir][0],
+    flipX: dirPose.flipX,
+  };
+}
+
+function resolvePoseSpriteRequests(
+  pose: ArchivistRenderPose,
+  effectiveWalkPhase: number
+): { key: PlayerSpriteKey; flipX: 1 | -1; weight: number }[] {
+  const { animState, aimAngle, moveAngle, appearance, elapsedTime, focusSlot = null } = pose;
+  const aimFlipX = resolveFacingDirection(aimAngle).flipX;
+
+  if (focusSlot) {
+    return [
+      {
+        key: resolvePlayerSpriteKey({
+          animState: 'IDLE',
+          weaponType: appearance.weapon.type,
+          armorTier: appearance.armor.tier,
+          hasEquippedWeapon: appearance.weapon.equipped,
+          hasEquippedArmor: appearance.armor.rarity !== null,
+          elapsedTime,
+          focusSlot,
+        }),
+        flipX: aimFlipX,
+        weight: 1,
+      },
+    ];
+  }
+
+  if (animState === 'DODGE') {
+    const dodgeFlip: 1 | -1 = Math.cos(moveAngle) < -0.05 ? -1 : 1;
+    return [{ key: 'player_dodge', flipX: dodgeFlip, weight: 1 }];
+  }
+
+  const dir = pose.resolvedDirection ?? resolve16WayDirection(moveAngle);
+
+  if (animState === 'HIT') {
+    const isMoving = pose.moveSpeedRatio > 0.08;
+    const isFrontish =
+      dir.primary.baseDir === 'FRONT' || dir.primary.baseDir === 'FRONT_DIAG';
+    if (!isMoving && isFrontish) {
+      return [{ key: 'player_hit', flipX: aimFlipX, weight: 1 }];
+    }
+  }
+
+  if (animState === 'CAST' || animState === 'LEVEL_UP') {
+    return [{ key: 'player_cast', flipX: aimFlipX, weight: 1 }];
+  }
+
+  if (animState === 'ATTACK') {
+    const key = resolvePlayerSpriteKey({
+      animState: 'ATTACK',
+      weaponType: appearance.weapon.type,
+      armorTier: appearance.armor.tier,
+      hasEquippedWeapon: appearance.weapon.equipped,
+      hasEquippedArmor: appearance.armor.rarity !== null,
+      elapsedTime,
+    });
+    return [{ key, flipX: aimFlipX, weight: 1 }];
+  }
+
+  if (animState === 'MOVE' || (animState === 'HIT' && pose.moveSpeedRatio > 0.08)) {
+    const requests: { key: PlayerSpriteKey; flipX: 1 | -1; weight: number }[] = [];
+    const wPrimary = 1 - dir.secondaryWeight;
+    const primaryPair = resolveDirectionalWalkSpritePair(dir.primary.baseDir, effectiveWalkPhase);
+    requests.push({
+      key: primaryPair.keyA,
+      flipX: dir.primary.flipX,
+      weight: wPrimary * (1 - primaryPair.blend),
+    });
+    if (primaryPair.blend > 0.008) {
+      requests.push({
+        key: primaryPair.keyB,
+        flipX: dir.primary.flipX,
+        weight: wPrimary * primaryPair.blend,
+      });
+    }
+
+    if (dir.secondary && dir.secondaryWeight > 0.008) {
+      const secondaryPair = resolveDirectionalWalkSpritePair(
+        dir.secondary.baseDir,
+        effectiveWalkPhase
+      );
+      requests.push({
+        key: secondaryPair.keyA,
+        flipX: dir.secondary.flipX,
+        weight: dir.secondaryWeight * (1 - secondaryPair.blend),
+      });
+      if (secondaryPair.blend > 0.008) {
+        requests.push({
+          key: secondaryPair.keyB,
+          flipX: dir.secondary.flipX,
+          weight: dir.secondaryWeight * secondaryPair.blend,
+        });
+      }
+    }
+    return requests;
+  }
+
+  const primaryIdle = resolveIdleKeyForDir(dir.primary, pose);
+  if (animState === 'DEATH' || !dir.secondary || dir.secondaryWeight <= 0.01) {
+    return [{ key: primaryIdle.key, flipX: primaryIdle.flipX, weight: 1 }];
+  }
+
+  const secondaryIdle = resolveIdleKeyForDir(dir.secondary, pose);
+  if (primaryIdle.key === secondaryIdle.key && primaryIdle.flipX === secondaryIdle.flipX) {
+    return [{ key: primaryIdle.key, flipX: primaryIdle.flipX, weight: 1 }];
+  }
+  return [
+    { key: primaryIdle.key, flipX: primaryIdle.flipX, weight: 1 - dir.secondaryWeight },
+    { key: secondaryIdle.key, flipX: secondaryIdle.flipX, weight: dir.secondaryWeight },
+  ];
+}
+
 export function renderArchivistRig(
   ctx: CanvasRenderingContext2D,
   pose: ArchivistRenderPose
@@ -78,27 +348,42 @@ export function renderArchivistRig(
     y,
     scale = 1,
     aimAngle,
+    moveAngle,
     elapsedTime,
     animState,
     levelUpProgress,
     appearance,
-    focusSlot = null,
     spriteLookup,
     isAfterimage = false,
   } = pose;
 
-  const { flipX } = resolveFacingDirection(aimAngle);
+  const kinematics = computeArchivistKinematics(pose);
+  const activeHeading =
+    animState === 'ATTACK' || animState === 'CAST' ? aimAngle : moveAngle;
+  const fallbackFlipX = resolveFacingDirection(activeHeading).flipX;
 
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
 
   if (!isAfterimage && animState !== 'DEATH') {
-    const shadowW = animState === 'DODGE' ? 25 : 21;
-    const shadowH = animState === 'DODGE' ? 7.5 : 9;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
+    const baseShadowW = animState === 'DODGE' ? 25 : 21.5;
+    const baseShadowH = animState === 'DODGE' ? 7.5 : 9.2;
+    const shadowW = baseShadowW * kinematics.shadowScale;
+    const shadowH = baseShadowH * kinematics.shadowScale;
+    const shadowAlpha = 0.64 * Math.max(0.72, kinematics.shadowScale);
+
+    ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(0, FOOT_LOCAL_Y, shadowW, shadowH, 0, 0, Math.PI * 2);
+    ctx.ellipse(
+      kinematics.shadowAnchorX,
+      kinematics.shadowAnchorY,
+      shadowW,
+      shadowH,
+      0,
+      0,
+      Math.PI * 2
+    );
     ctx.fill();
 
     const aura = appearance.buildAura;
@@ -106,14 +391,25 @@ export function renderArchivistRig(
     ctx.strokeStyle = rgba(aura.primaryColor, 0.48);
     ctx.lineWidth = 1.7;
     ctx.beginPath();
-    ctx.ellipse(0, FOOT_LOCAL_Y - 0.5, 22 * pulse, 9.2 * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(
+      kinematics.shadowAnchorX,
+      kinematics.shadowAnchorY - 0.5,
+      22 * pulse,
+      9.2 * pulse,
+      0,
+      0,
+      Math.PI * 2
+    );
     ctx.stroke();
 
     for (let i = 0; i < 3; i++) {
       const orbAng = elapsedTime * 1.9 + (i * Math.PI * 2) / 3;
-      const ox = Math.cos(orbAng) * 20;
+      const ox = kinematics.shadowAnchorX + Math.cos(orbAng) * 20;
       const oy =
-        FOOT_LOCAL_Y - 4 + Math.sin(orbAng) * 5.5 - Math.abs(Math.sin(elapsedTime * 2.5 + i)) * 11;
+        kinematics.shadowAnchorY -
+        4 +
+        Math.sin(orbAng) * 5.5 -
+        Math.abs(Math.sin(elapsedTime * 2.5 + i)) * 11;
       ctx.fillStyle = rgba(aura.secondaryColor, 0.76);
       ctx.beginPath();
       if (aura.particleStyle === 'SPARK') {
@@ -133,29 +429,34 @@ export function renderArchivistRig(
     drawLevelUpPillar(ctx, elapsedTime, levelUpProgress, appearance.scarRuneColor);
   }
 
-  const spriteKey = resolvePlayerSpriteKey({
-    animState,
-    weaponType: appearance.weapon.type,
-    armorTier: appearance.armor.tier,
-    hasEquippedWeapon: appearance.weapon.equipped,
-    hasEquippedArmor: appearance.armor.rarity !== null,
-    elapsedTime,
-    focusSlot,
-  });
-  const spriteSpec = SPRITE_SPECS[spriteKey];
-  const spriteImage = getLoadedSprite(spriteKey, spriteLookup);
+  const requests = resolvePoseSpriteRequests(pose, kinematics.effectiveWalkPhase);
+  const loadedLayers: WeightedSpriteLayer[] = [];
+  for (const req of requests) {
+    const img = getLoadedSprite(req.key, spriteLookup);
+    if (img) {
+      loadedLayers.push({
+        image: img,
+        spec: SPRITE_SPECS[req.key],
+        weight: req.weight,
+        flipX: req.flipX,
+      });
+    }
+  }
 
-  if (spriteImage) {
-    renderRealisticArchivistSprite(ctx, pose, spriteImage, spriteSpec, flipX);
+  if (loadedLayers.length > 0) {
+    renderRealisticArchivistSprite(ctx, pose, loadedLayers, kinematics);
     ctx.restore();
     return;
   }
 
   const fallbackScale = ARCHIVIST_VISUAL_HEIGHT_WORLD / 52;
   ctx.save();
-  ctx.translate(0, FOOT_LOCAL_Y - 15 * fallbackScale);
+  ctx.translate(
+    kinematics.groundOffsetX,
+    kinematics.shadowAnchorY - 15 * fallbackScale
+  );
   ctx.scale(fallbackScale, fallbackScale);
-  renderVectorArchivistFallback(ctx, pose, flipX);
+  renderVectorArchivistFallback(ctx, pose, fallbackFlipX);
   ctx.restore();
 
   ctx.restore();
@@ -164,12 +465,11 @@ export function renderArchivistRig(
 function renderRealisticArchivistSprite(
   ctx: CanvasRenderingContext2D,
   pose: ArchivistRenderPose,
-  spriteImage: CanvasImageSource,
-  spec: SpriteSpec,
-  flipX: 1 | -1
+  layers: readonly WeightedSpriteLayer[],
+  kinematics: ArchivistKinematics
 ): void {
   const {
-    moveSpeedRatio,
+    aimAngle,
     elapsedTime,
     animState,
     attackProgress,
@@ -185,6 +485,7 @@ function renderRealisticArchivistSprite(
     afterimageTint,
   } = pose;
 
+  const spec = layers[0].spec;
   const drawH = ARCHIVIST_VISUAL_HEIGHT_WORLD * (spec.height / spec.bodyPixelHeight);
   const drawW = drawH * (spec.width / spec.height);
   const footRatio = spec.footY / spec.height;
@@ -192,39 +493,16 @@ function renderRealisticArchivistSprite(
   if (animState === 'DEATH') {
     drawSpriteDeathDissolve(
       ctx,
-      spriteImage,
+      layers[0].image,
       spec,
       drawW,
       drawH,
       footRatio,
       deathProgress,
       appearance,
-      flipX
+      layers[0].flipX
     );
     return;
-  }
-
-  let offsetX = 0;
-  let offsetY = 0;
-  let tilt = 0;
-  let breatheY = 1;
-
-  if (animState === 'IDLE') {
-    breatheY = 1 + Math.sin(elapsedTime * 2.8) * 0.011;
-  } else if (animState === 'MOVE') {
-    const clampedRatio = Math.min(1, moveSpeedRatio);
-    tilt = 0.032 * clampedRatio;
-    offsetY = -Math.abs(Math.sin(elapsedTime * 11.5 * Math.PI * 0.25)) * 1.3 * clampedRatio;
-  } else if (animState === 'ATTACK') {
-    const lunge = Math.sin(attackProgress * Math.PI);
-    offsetX = 4.8 * lunge;
-    tilt = 0.055 * lunge;
-  } else if (animState === 'CAST' || animState === 'LEVEL_UP') {
-    const lift = animState === 'LEVEL_UP' ? 1 : Math.sin(castProgress * Math.PI);
-    offsetY = -2.2 * lift;
-  } else if (animState === 'HIT') {
-    offsetX = -3.2 * hitProgress;
-    tilt = -0.06 * hitProgress;
   }
 
   const equipGlow = resolveEquipmentGlow(appearance);
@@ -233,10 +511,9 @@ function renderRealisticArchivistSprite(
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.scale(flipX * spec.naturalFacingX, 1);
-  ctx.translate(offsetX, FOOT_LOCAL_Y + offsetY);
-  ctx.rotate(tilt);
-  ctx.scale(1, breatheY);
+  ctx.translate(kinematics.bodyAnchorX, kinematics.bodyAnchorY);
+  ctx.rotate(kinematics.tilt);
+  ctx.scale(kinematics.scaleX, kinematics.scaleY);
 
   if (isAfterimage) {
     ctx.globalAlpha = afterimageAlpha;
@@ -262,10 +539,9 @@ function renderRealisticArchivistSprite(
     : null;
   const tintAlpha = isAfterimage ? 0.58 : hitActive ? Math.min(0.62, 0.25 + hitProgress * 0.45) : 0;
 
-  drawSpriteWithOptionalTint(
+  drawBlendedSpritesWithOptionalTint(
     ctx,
-    spriteImage,
-    spec,
+    layers,
     destX,
     destY,
     drawW,
@@ -276,6 +552,12 @@ function renderRealisticArchivistSprite(
   ctx.restore();
 
   if (!isAfterimage) {
+    const overlayFlipX =
+      animState === 'ATTACK' || animState === 'CAST'
+        ? resolveFacingDirection(aimAngle).flipX
+        : layers[0].flipX;
+    ctx.save();
+    ctx.scale(overlayFlipX, 1);
     renderEquipmentAndActionOverlays(
       ctx,
       appearance,
@@ -286,6 +568,7 @@ function renderRealisticArchivistSprite(
       elapsedTime,
       drawH
     );
+    ctx.restore();
 
     if (drinkTimer > 0 && drinkFlaskKind) {
       ctx.save();

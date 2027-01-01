@@ -6,12 +6,18 @@ import {
 } from '../types';
 import { RARE_MODIFIERS } from '../data/acts';
 import {
+  EnemyVisualSpec,
+  FLOOR_TEXTURE_SPECS,
+  FloorImageLookup,
   SPRITE_SPECS,
   SpriteImageLookup,
   SpriteSpec,
   drawSpriteWithOptionalTint,
+  getLoadedFloorTexture,
   getLoadedSprite,
-  resolveEnemySpriteKey,
+  prepareFloorTileSource,
+  resolveActFloorVisual,
+  resolveEnemyVisual,
 } from './spriteRegistry';
 
 export interface EnvProp {
@@ -44,7 +50,108 @@ export interface EnemyRenderInput {
   slowTimer: number;
   phase: 1 | 2;
   chargeActive: boolean;
+  walkPhase?: number;
+  facingX?: 1 | -1;
   spriteLookup?: SpriteImageLookup;
+}
+
+export interface EnemyKinematics {
+  flipX: 1 | -1;
+  moveRatio: number;
+  bounceY: number;
+  swayX: number;
+  tilt: number;
+  scaleX: number;
+  scaleY: number;
+  shadowScale: number;
+}
+
+export function computeEnemyKinematics(
+  e: Pick<
+    EnemyRenderInput,
+    'id' | 'tier' | 'role' | 'x' | 'y' | 'vx' | 'vy' | 'hitFlash' | 'chargeActive' | 'walkPhase' | 'facingX'
+  >,
+  playerX: number,
+  playerY: number,
+  elapsedTime: number
+): EnemyKinematics {
+  const isBoss = e.tier === 'ACT_BOSS' || e.tier === 'MID_BOSS';
+  const speed = Math.hypot(e.vx, e.vy);
+  const refSpeed = e.tier === 'ACT_BOSS' ? 82 : e.tier === 'MID_BOSS' ? 95 : 108;
+  const moveRatio = e.chargeActive ? 1.32 : Math.min(1.25, speed / refSpeed);
+
+  let flipX: 1 | -1;
+  if (e.facingX !== undefined) {
+    flipX = e.facingX;
+  } else if (Math.abs(e.vx) > 12) {
+    flipX = e.vx < 0 ? -1 : 1;
+  } else {
+    const look = Math.atan2(playerY - e.y, playerX - e.x);
+    flipX = Math.cos(look) < -0.05 ? -1 : 1;
+  }
+
+  let hash = 0;
+  for (let i = 0; i < e.id.length; i++) {
+    hash = (hash * 31 + e.id.charCodeAt(i)) % 997;
+  }
+  const phaseSeed = (hash / 997) * Math.PI * 2;
+  const stridePhase =
+    e.walkPhase !== undefined
+      ? e.walkPhase
+      : elapsedTime * (isBoss ? 5.8 : 8.4) + phaseSeed;
+
+  const activeMove = Math.min(1, moveRatio / 0.16);
+  const idleWeight = 1 - activeMove;
+
+  const stepSin = Math.abs(Math.sin(stridePhase));
+  const bounceAmp = e.tier === 'ACT_BOSS' ? 5.8 : e.tier === 'MID_BOSS' ? 4.7 : 3.9;
+  const bounceY =
+    activeMove > 0 && stepSin > 0
+      ? -stepSin * bounceAmp * Math.min(1.18, moveRatio) * activeMove
+      : 0;
+
+  const swayAmp = isBoss ? 3.4 : 2.5;
+  let swayX = Math.sin(stridePhase) * swayAmp * Math.min(1.1, moveRatio) * activeMove;
+
+  const strideRock = Math.cos(stridePhase) * (isBoss ? 0.034 : 0.048);
+  const forwardLean = e.chargeActive ? 0.15 : 0.032;
+  let tilt = (strideRock + forwardLean) * Math.min(1.1, moveRatio) * activeMove;
+
+  const plant = (1 - stepSin) * activeMove * Math.min(1, moveRatio);
+  const breatheWave = Math.sin(elapsedTime * (isBoss ? 2.4 : 3.4) + phaseSeed);
+  const bomberPulse = e.role === 'BOMBER' ? Math.sin(elapsedTime * 11 + phaseSeed) * 0.06 : 0;
+
+  const scaleY =
+    (1 +
+      breatheWave * (isBoss ? 0.025 : 0.019) * idleWeight -
+      plant * 0.022 +
+      stepSin * activeMove * 0.014) *
+    (1 + bomberPulse);
+  const scaleX =
+    (1 -
+      breatheWave * (isBoss ? 0.015 : 0.011) * idleWeight +
+      plant * 0.015 -
+      stepSin * activeMove * 0.01) *
+    (1 + bomberPulse);
+
+  if (e.hitFlash > 0) {
+    const shudder = Math.sin(e.hitFlash * 92) * 2.4;
+    swayX += shudder;
+    tilt -= 0.05;
+  }
+
+  const shadowScale = Math.max(0.75, 1 - Math.abs(bounceY) * 0.034);
+
+  return {
+    flipX,
+    moveRatio,
+    bounceY,
+    swayX,
+    tilt,
+    scaleX,
+    scaleY,
+    shadowScale,
+  };
 }
 
 function rgba(hex: string, alpha: number): string {
@@ -123,12 +230,85 @@ export function generateActProps(
   return props;
 }
 
-export function bakeActTerrain(
+function drawArenaRitualAndBorder(
   ctx: CanvasRenderingContext2D,
   act: ActDefinition,
   worldW: number,
   worldH: number
 ): void {
+  const cx = worldW * 0.5;
+  const cy = worldH * 0.5;
+  ctx.strokeStyle = rgba(act.palette.accent, 0.28);
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 215, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(230, 224, 212, 0.11)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 196, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 196, cy + Math.sin(a) * 196);
+    ctx.lineTo(cx + Math.cos(a) * 215, cy + Math.sin(a) * 215);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = brightenHex(act.palette.wallHighlight, 18);
+  ctx.lineWidth = 20;
+  ctx.strokeRect(14, 14, worldW - 28, worldH - 28);
+}
+
+export function bakeActTerrain(
+  ctx: CanvasRenderingContext2D,
+  act: ActDefinition,
+  worldW: number,
+  worldH: number,
+  floorLookup?: FloorImageLookup
+): boolean {
+  const floorVisual = resolveActFloorVisual(act.id);
+  const floorSpec = FLOOR_TEXTURE_SPECS[floorVisual.textureKey];
+  const floorImage = getLoadedFloorTexture(floorVisual.textureKey, floorLookup);
+
+  if (floorImage) {
+    const tileSource = prepareFloorTileSource(floorImage, floorSpec, floorVisual);
+    const tileSize = floorVisual.tileSizeWorld;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    for (let y = 0; y < worldH; y += tileSize) {
+      for (let x = 0; x < worldW; x += tileSize) {
+        ctx.drawImage(tileSource, x, y, tileSize, tileSize);
+      }
+    }
+
+    if (floorVisual.darkenAlpha > 0.01) {
+      ctx.fillStyle = rgba(floorVisual.darkenColor, floorVisual.darkenAlpha);
+      ctx.fillRect(0, 0, worldW, worldH);
+    }
+
+    const edgeVig = ctx.createRadialGradient(
+      worldW * 0.5,
+      worldH * 0.5,
+      Math.min(worldW, worldH) * 0.28,
+      worldW * 0.5,
+      worldH * 0.5,
+      Math.max(worldW, worldH) * 0.65
+    );
+    edgeVig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    edgeVig.addColorStop(1, 'rgba(4, 3, 8, 0.34)');
+    ctx.fillStyle = edgeVig;
+    ctx.fillRect(0, 0, worldW, worldH);
+    ctx.restore();
+
+    drawArenaRitualAndBorder(ctx, act, worldW, worldH);
+    return true;
+  }
+
   const baseFloor = brightenHex(act.palette.floor, 22);
   const patchFloor = brightenHex(act.palette.floorTile, 28);
 
@@ -217,30 +397,8 @@ export function bakeActTerrain(
     }
   }
 
-  const cx = worldW * 0.5;
-  const cy = worldH * 0.5;
-  ctx.strokeStyle = rgba(act.palette.accent, 0.28);
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 215, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(230, 224, 212, 0.11)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 196, 0, Math.PI * 2);
-  ctx.stroke();
-
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * 196, cy + Math.sin(a) * 196);
-    ctx.lineTo(cx + Math.cos(a) * 215, cy + Math.sin(a) * 215);
-    ctx.stroke();
-  }
-
-  ctx.strokeStyle = brightenHex(act.palette.wallHighlight, 18);
-  ctx.lineWidth = 20;
-  ctx.strokeRect(14, 14, worldW - 28, worldH - 28);
+  drawArenaRitualAndBorder(ctx, act, worldW, worldH);
+  return false;
 }
 
 export function renderEnvProps(
@@ -374,13 +532,13 @@ export function renderEnvProps(
   }
 }
 
-function computeEnemyBodyWorldHeight(e: EnemyRenderInput): number {
-  if (e.tier === 'ACT_BOSS') return 112;
-  if (e.tier === 'MID_BOSS') return 96;
-  if (e.tier === 'RARE') return 78;
-  if (e.tier === 'CHAMPION') return 68;
+function computeEnemyBodyWorldHeight(e: EnemyRenderInput, scaleMultiplier: number): number {
+  if (e.tier === 'ACT_BOSS') return 124 * scaleMultiplier;
+  if (e.tier === 'MID_BOSS') return 96 * scaleMultiplier;
+  if (e.tier === 'RARE') return 78 * scaleMultiplier;
+  if (e.tier === 'CHAMPION') return 68 * scaleMultiplier;
   const radiusRatio = Math.max(0.9, Math.min(1.16, e.radius / 15));
-  return 58 * radiusRatio;
+  return 58 * radiusRatio * scaleMultiplier;
 }
 
 function renderRealisticEnemySprite(
@@ -388,30 +546,23 @@ function renderRealisticEnemySprite(
   e: EnemyRenderInput,
   spriteImage: CanvasImageSource,
   spec: SpriteSpec,
+  visual: EnemyVisualSpec,
   footOffsetY: number,
   bodyWorldH: number,
-  flipX: 1 | -1,
-  isBoss: boolean,
-  elapsedTime: number
+  kinematics: EnemyKinematics,
+  isBoss: boolean
 ): void {
   const drawH = bodyWorldH * (spec.height / spec.bodyPixelHeight);
   const drawW = drawH * (spec.width / spec.height);
   const footRatio = spec.footY / spec.height;
 
-  const phaseSeed = (e.id.charCodeAt(e.id.length - 1) || 0) * 0.7;
-  const bob = isBoss
-    ? Math.sin(elapsedTime * 3.1 + phaseSeed) * 1.8
-    : Math.sin(elapsedTime * 6.4 + phaseSeed) * 1.2;
-  const swell = e.role === 'BOMBER' ? 1 + Math.sin(elapsedTime * 11 + phaseSeed) * 0.06 : 1;
-  const tilt = e.chargeActive ? 0.14 : 0;
-
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.scale(flipX * spec.naturalFacingX, 1);
-  ctx.translate(0, footOffsetY + bob);
-  ctx.rotate(tilt);
-  ctx.scale(swell, swell);
+  ctx.translate(kinematics.swayX, footOffsetY + kinematics.bounceY);
+  ctx.scale(kinematics.flipX * spec.naturalFacingX, 1);
+  ctx.rotate(kinematics.tilt);
+  ctx.scale(kinematics.scaleX, kinematics.scaleY);
 
   if (e.tier !== 'NORMAL') {
     const glowCol =
@@ -438,7 +589,9 @@ function renderRealisticEnemySprite(
     drawW,
     drawH,
     tintColor,
-    tintAlpha
+    tintAlpha,
+    visual.baseTintColor,
+    visual.baseTintAlpha
   );
 
   ctx.restore();
@@ -464,18 +617,18 @@ export function renderDistinctEnemy(
       : 1.0;
   const r = e.radius * visualMult;
   const footOffsetY = r * 0.62;
-  const look = Math.atan2(playerY - e.y, playerX - e.x);
-  const flipX: 1 | -1 = Math.cos(look) < -0.05 ? -1 : 1;
+  const kinematics = computeEnemyKinematics(e, playerX, playerY, elapsedTime);
+  const shadowX = e.x + kinematics.swayX * 0.38;
 
-  const spriteKey = resolveEnemySpriteKey({
+  const enemyVisual = resolveEnemyVisual({
     actId: e.actId ?? 1,
     name: e.name,
     role: e.role,
     tier: e.tier,
   });
-  const spriteSpec = SPRITE_SPECS[spriteKey];
-  const spriteImage = getLoadedSprite(spriteKey, e.spriteLookup);
-  const bodyWorldH = computeEnemyBodyWorldHeight(e);
+  const spriteSpec = SPRITE_SPECS[enemyVisual.spriteKey];
+  const spriteImage = getLoadedSprite(enemyVisual.spriteKey, e.spriteLookup);
+  const bodyWorldH = computeEnemyBodyWorldHeight(e, enemyVisual.scaleMultiplier);
 
   if (e.tier !== 'NORMAL') {
     const auraColor =
@@ -490,19 +643,28 @@ export function renderDistinctEnemy(
     ctx.strokeStyle = rgba(auraColor, isBoss ? 0.88 : 0.75);
     ctx.lineWidth = isBoss ? 3 : 2;
     ctx.beginPath();
-    ctx.ellipse(e.x, e.y + footOffsetY - 2, (r + 11) * pulse, (r * 0.5 + 5) * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(shadowX, e.y + footOffsetY - 2, (r + 11) * pulse, (r * 0.5 + 5) * pulse, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.fillStyle = rgba(auraColor, isBoss ? 0.2 : 0.14);
     ctx.beginPath();
-    ctx.ellipse(e.x, e.y + footOffsetY - 2, r + 8, r * 0.48 + 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(shadowX, e.y + footOffsetY - 2, r + 8, r * 0.48 + 4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+  const shadowAlpha = 0.62 * Math.max(0.72, kinematics.shadowScale);
+  ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
   ctx.beginPath();
-  ctx.ellipse(e.x, e.y + footOffsetY, r * 1.05, r * 0.44, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    shadowX,
+    e.y + footOffsetY,
+    r * 1.12 * kinematics.shadowScale,
+    r * 0.46 * kinematics.shadowScale,
+    0,
+    0,
+    Math.PI * 2
+  );
   ctx.fill();
 
   const bodyFill =
@@ -529,16 +691,26 @@ export function renderDistinctEnemy(
       e,
       spriteImage,
       spriteSpec,
+      enemyVisual,
       footOffsetY,
       bodyWorldH,
-      flipX,
-      isBoss,
-      elapsedTime
+      kinematics,
+      isBoss
     );
   } else if (isBoss) {
-    renderBossFigure(ctx, e, r, flipX, bodyFill, rimStroke, elapsedTime);
+    renderBossFigure(ctx, e, r, kinematics.flipX, bodyFill, rimStroke, elapsedTime, kinematics);
   } else {
-    renderArchetypeSilhouette(ctx, e.role, r, flipX, bodyFill, rimStroke, e.accentColor, elapsedTime);
+    renderArchetypeSilhouette(
+      ctx,
+      e.role,
+      r,
+      kinematics.flipX,
+      bodyFill,
+      rimStroke,
+      e.accentColor,
+      elapsedTime,
+      kinematics
+    );
   }
 
   ctx.restore();
@@ -607,12 +779,15 @@ function renderArchetypeSilhouette(
   bodyFill: string,
   rimStroke: string,
   accent: string,
-  elapsedTime: number
+  elapsedTime: number,
+  kinematics?: EnemyKinematics
 ): void {
-  const bob = Math.sin(elapsedTime * 7) * 1.4;
+  const bob = kinematics ? kinematics.bounceY : Math.sin(elapsedTime * 7) * 1.4;
+  const sway = kinematics ? kinematics.swayX : 0;
   ctx.save();
-  ctx.scale(flipX, 1);
-  ctx.translate(0, bob);
+  ctx.translate(sway, bob);
+  ctx.scale(flipX * (kinematics ? kinematics.scaleX : 1), kinematics ? kinematics.scaleY : 1);
+  if (kinematics) ctx.rotate(kinematics.tilt);
   ctx.fillStyle = bodyFill;
   ctx.strokeStyle = rimStroke;
   ctx.lineWidth = 1.6;
@@ -755,12 +930,15 @@ function renderBossFigure(
   flipX: 1 | -1,
   bodyFill: string,
   rimStroke: string,
-  elapsedTime: number
+  elapsedTime: number,
+  kinematics?: EnemyKinematics
 ): void {
-  const breathe = Math.sin(elapsedTime * 3.2) * 2.5;
+  const bob = kinematics ? kinematics.bounceY : Math.sin(elapsedTime * 3.2) * 2.5;
+  const sway = kinematics ? kinematics.swayX : 0;
   ctx.save();
-  ctx.scale(flipX, 1);
-  ctx.translate(0, breathe);
+  ctx.translate(sway, bob);
+  ctx.scale(flipX * (kinematics ? kinematics.scaleX : 1), kinematics ? kinematics.scaleY : 1);
+  if (kinematics) ctx.rotate(kinematics.tilt);
 
   ctx.fillStyle = rgba(e.accentColor, 0.36);
   ctx.strokeStyle = rimStroke;

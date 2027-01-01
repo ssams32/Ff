@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   BUILD_PATH_AURA_SPECS,
+  resolve16WayDirection,
   resolveArmorMaterialTier,
   resolveBootStyle,
   resolveCharacterAnimState,
@@ -24,15 +25,24 @@ import {
   worldToScreenPoint,
 } from './engine/cameraMath';
 import {
+  ALL_FLOOR_KEYS,
   ALL_SPRITE_KEYS,
+  FLOOR_TEXTURE_SPECS,
   SPRITE_SPECS,
+  WALK_BACK_DIAG_FRAME_KEYS,
+  WALK_BACK_FRAME_KEYS,
   WALK_FRAME_KEYS,
+  WALK_FRONT_DIAG_FRAME_KEYS,
+  WALK_SIDE_FRAME_KEYS,
+  computeWalkFrameBlendFromPhase,
   computeWalkFrameIndex,
+  resolveActFloorVisual,
   resolveEnemySpriteKey,
+  resolveEnemyVisual,
   resolvePlayerSpriteKey,
 } from './engine/spriteRegistry';
-import { renderArchivistRig } from './engine/characterRenderer';
-import { renderDistinctEnemy } from './engine/entityRenderer';
+import { computeArchivistKinematics, renderArchivistRig } from './engine/characterRenderer';
+import { bakeActTerrain, computeEnemyKinematics, renderDistinctEnemy } from './engine/entityRenderer';
 import { ACTS } from './data/acts';
 import { generateEquipmentItem } from './data/items';
 import { createStarterProfile } from './progression';
@@ -391,13 +401,32 @@ describe('웨이브 3·4 실사 스프라이트·외형·동작·카메라 순�
     }
   });
 
-  it('6. 실사 스프라이트 26종 파일 존재, 걷기 8프레임 순환, 무기 4종·갑옷 4등급·몬스터 4종 매핑 검증', () => {
-    assert.equal(ALL_SPRITE_KEYS.length, 26);
+  it('6. 실사 스프라이트 68종 및 바닥 10종 파일 존재, 5방향 걷기 40프레임·무기 4종·갑옷 4등급·보스 1~10/바닥 1~10 폴백 없음 검증', () => {
+    assert.equal(ALL_SPRITE_KEYS.length, 68);
     for (const key of ALL_SPRITE_KEYS) {
       const spec = SPRITE_SPECS[key];
       const diskPath = fileURLToPath(spec.url);
       assert.ok(fs.existsSync(diskPath), `Missing sprite file on disk: ${diskPath}`);
       assert.ok(fs.statSync(diskPath).size > 1024, `Empty sprite file: ${diskPath}`);
+    }
+
+    assert.equal(ALL_FLOOR_KEYS.length, 10);
+    for (const floorKey of ALL_FLOOR_KEYS) {
+      const spec = FLOOR_TEXTURE_SPECS[floorKey];
+      const diskPath = fileURLToPath(spec.url);
+      assert.ok(fs.existsSync(diskPath), `Missing floor texture on disk: ${diskPath}`);
+      assert.ok(fs.statSync(diskPath).size > 4096, `Empty floor texture: ${diskPath}`);
+    }
+
+    for (const dirKeys of [
+      WALK_FRAME_KEYS,
+      WALK_BACK_FRAME_KEYS,
+      WALK_SIDE_FRAME_KEYS,
+      WALK_FRONT_DIAG_FRAME_KEYS,
+      WALK_BACK_DIAG_FRAME_KEYS,
+    ]) {
+      assert.equal(dirKeys.length, 8);
+      assert.equal(new Set(dirKeys).size, 8);
     }
 
     const seenWalkFrames = new Set<string>();
@@ -488,8 +517,47 @@ describe('웨이브 3·4 실사 스프라이트·외형·동작·카메라 순�
         role: 'BOSS',
         tier: 'ACT_BOSS',
       }),
-      'monster_bonelord'
+      'boss_act1'
     );
+
+    for (let actId = 1; actId <= 10; actId++) {
+      const actDef = ACTS[actId - 1];
+      const bossVis = resolveEnemyVisual({
+        actId,
+        name: actDef.actBoss.name,
+        role: 'BOSS',
+        tier: 'ACT_BOSS',
+      });
+      assert.equal(bossVis.spriteKey, `boss_act${actId}`);
+      assert.equal(bossVis.isFallbackVariant, false);
+      assert.equal(bossVis.baseTintColor, null);
+    }
+
+    for (const actDef of ACTS) {
+      const midVis = resolveEnemyVisual({
+        actId: actDef.id,
+        name: actDef.midBoss.name,
+        role: 'BOSS',
+        tier: 'MID_BOSS',
+      });
+      assert.ok(
+        midVis.spriteKey === 'monster_skeleton' ||
+          midVis.spriteKey === 'monster_plague' ||
+          midVis.spriteKey === 'monster_cultist'
+      );
+      assert.ok(midVis.scaleMultiplier > 1.1);
+      assert.ok(midVis.baseTintColor !== null);
+    }
+
+    for (let actId = 1; actId <= 10; actId++) {
+      const floorVis = resolveActFloorVisual(actId);
+      assert.equal(floorVis.textureKey, `floor_act${actId}`);
+      assert.equal(floorVis.isFallbackVariant, false);
+      assert.ok(floorVis.darkenAlpha > 0.1 && floorVis.darkenAlpha < 0.75);
+    }
+    const desertFloor = resolveActFloorVisual(9);
+    assert.equal(desertFloor.tintColor, null);
+    assert.ok(desertFloor.darkenAlpha >= 0.3, 'Desert floor must be darkened for combat readability');
   });
 
   it('7. 실사 스프라이트 로딩 성공 시 drawImage 사용 및 로딩 실패 시 벡터 폴백 동작 검증', () => {
@@ -607,5 +675,332 @@ describe('웨이브 3·4 실사 스프라이트·외형·동작·카메라 순�
     );
     assert.equal(fallbackCharger.drawImageCount(), 0);
     assert.ok(fallbackCharger.vectorPathCount() >= 4);
+
+    const loadedTerrain = createMockCanvasContext();
+    const usedTexture = bakeActTerrain(loadedTerrain.ctx, ACTS[0], 1900, 1280, () => fakeImg);
+    assert.equal(usedTexture, true);
+    assert.ok(loadedTerrain.drawImageCount() >= 12);
+
+    const fallbackTerrain = createMockCanvasContext();
+    const usedFallback = bakeActTerrain(fallbackTerrain.ctx, ACTS[0], 1900, 1280, () => null);
+    assert.equal(usedFallback, false);
+    assert.equal(fallbackTerrain.drawImageCount(), 0);
+  });
+
+  it('8. 16방향 분할·경계 방향 알파 크로스페이드·프레임 보간·히스테리시스·방향별 정지 자세 검증', () => {
+    const profile = createStarterProfile();
+    const appearance = resolveCharacterAppearance(profile);
+    const fakeImg = {} as CanvasImageSource;
+
+    const dirExpectations: readonly [number, string, 1 | -1, string][] = [
+      [0, 'SIDE', 1, 'player_walk_side_'],
+      [Math.PI * 0.25, 'FRONT_DIAG', 1, 'player_walk_front_diag_'],
+      [Math.PI * 0.5, 'FRONT', 1, 'player_walk_'],
+      [Math.PI * 0.75, 'FRONT_DIAG', -1, 'player_walk_front_diag_'],
+      [Math.PI, 'SIDE', -1, 'player_walk_side_'],
+      [-Math.PI * 0.75, 'BACK_DIAG', -1, 'player_walk_back_diag_'],
+      [-Math.PI * 0.5, 'BACK', 1, 'player_walk_back_'],
+      [-Math.PI * 0.25, 'BACK_DIAG', 1, 'player_walk_back_diag_'],
+    ];
+
+    for (const [ang, expectedBase, expectedFlip, expectedPrefix] of dirExpectations) {
+      const d = resolve16WayDirection(ang);
+      assert.equal(d.primary.baseDir, expectedBase);
+      assert.equal(d.primary.flipX, expectedFlip);
+      assert.equal(d.secondary, null);
+      assert.equal(d.secondaryWeight, 0);
+
+      const requestedKeys: string[] = [];
+      const mock = createMockCanvasContext();
+      renderArchivistRig(mock.ctx, {
+        x: 100,
+        y: 100,
+        aimAngle: ang,
+        moveAngle: ang,
+        moveSpeedRatio: 1,
+        walkPhase: 3.0,
+        elapsedTime: 0.4,
+        animState: 'MOVE',
+        attackProgress: 0,
+        castProgress: 0,
+        dodgeProgress: 0,
+        hitProgress: 0,
+        deathProgress: 0,
+        levelUpProgress: 0,
+        drinkTimer: 0,
+        drinkFlaskKind: null,
+        appearance,
+        spriteLookup: (k) => {
+          requestedKeys.push(k);
+          return fakeImg;
+        },
+      });
+      assert.deepEqual(requestedKeys, [`${expectedPrefix}3`]);
+    }
+
+    const boundaryDir = resolve16WayDirection(Math.PI / 8);
+    assert.equal(boundaryDir.sector16, 1);
+    assert.ok(boundaryDir.secondary !== null);
+    assert.ok(boundaryDir.secondaryWeight > 0.45 && boundaryDir.secondaryWeight <= 0.5);
+
+    const frameBlend = computeWalkFrameBlendFromPhase(2.5);
+    assert.equal(frameBlend.frameA, 2);
+    assert.equal(frameBlend.frameB, 3);
+    assert.ok(Math.abs(frameBlend.blend - 0.5) < 0.01);
+
+    const blendedKeys: string[] = [];
+    const blendedMock = createMockCanvasContext();
+    renderArchivistRig(blendedMock.ctx, {
+      x: 100,
+      y: 100,
+      aimAngle: Math.PI / 8,
+      moveAngle: Math.PI / 8,
+      moveSpeedRatio: 1,
+      walkPhase: 2.5,
+      elapsedTime: 0.5,
+      animState: 'MOVE',
+      attackProgress: 0,
+      castProgress: 0,
+      dodgeProgress: 0,
+      hitProgress: 0,
+      deathProgress: 0,
+      levelUpProgress: 0,
+      drinkTimer: 0,
+      drinkFlaskKind: null,
+      appearance,
+      spriteLookup: (k) => {
+        blendedKeys.push(k);
+        return fakeImg;
+      },
+    });
+    assert.equal(blendedKeys.length, 4);
+    assert.ok(blendedKeys.includes('player_walk_side_2'));
+    assert.ok(blendedKeys.includes('player_walk_side_3'));
+    assert.ok(blendedKeys.includes('player_walk_front_diag_2'));
+    assert.ok(blendedKeys.includes('player_walk_front_diag_3'));
+
+    const mid8 = Math.PI / 8;
+    const heldLower = resolve16WayDirection(mid8 + 0.04, 0, 0);
+    assert.equal(heldLower.primary.dirIndex8, 0);
+    const heldUpper = resolve16WayDirection(mid8 - 0.04, 2, 1);
+    assert.equal(heldUpper.primary.dirIndex8, 1);
+
+    const stoppedBackKeys: string[] = [];
+    const stoppedMock = createMockCanvasContext();
+    renderArchivistRig(stoppedMock.ctx, {
+      x: 100,
+      y: 100,
+      aimAngle: -Math.PI * 0.5,
+      moveAngle: -Math.PI * 0.5,
+      moveSpeedRatio: 0,
+      walkPhase: 5.3,
+      elapsedTime: 1.0,
+      animState: 'IDLE',
+      attackProgress: 0,
+      castProgress: 0,
+      dodgeProgress: 0,
+      hitProgress: 0,
+      deathProgress: 0,
+      levelUpProgress: 0,
+      drinkTimer: 0,
+      drinkFlaskKind: null,
+      appearance,
+      spriteLookup: (k) => {
+        stoppedBackKeys.push(k);
+        return fakeImg;
+      },
+    });
+    assert.deepEqual(stoppedBackKeys, ['player_walk_back_0']);
+  });
+
+  it('9. 발 디딤 바운스·분리 그림자·공격 런지+복귀·피격 넉백 및 몬스터·보스 미끄러짐 제거 검증', () => {
+    const profile = createStarterProfile();
+    const appearance = resolveCharacterAppearance(profile);
+
+    const contactKin = computeArchivistKinematics({
+      x: 0,
+      y: 0,
+      aimAngle: 0,
+      moveAngle: 0,
+      moveSpeedRatio: 1,
+      walkPhase: 0,
+      elapsedTime: 0,
+      animState: 'MOVE',
+      attackProgress: 0,
+      castProgress: 0,
+      dodgeProgress: 0,
+      hitProgress: 0,
+      deathProgress: 0,
+      levelUpProgress: 0,
+      drinkTimer: 0,
+      drinkFlaskKind: null,
+      appearance,
+    });
+    const midStrideKin = computeArchivistKinematics({
+      x: 0,
+      y: 0,
+      aimAngle: 0,
+      moveAngle: 0,
+      moveSpeedRatio: 1,
+      walkPhase: 2,
+      elapsedTime: 0.2,
+      animState: 'MOVE',
+      attackProgress: 0,
+      castProgress: 0,
+      dodgeProgress: 0,
+      hitProgress: 0,
+      deathProgress: 0,
+      levelUpProgress: 0,
+      drinkTimer: 0,
+      drinkFlaskKind: null,
+      appearance,
+    });
+
+    assert.equal(contactKin.bodyLiftY, 0);
+    assert.equal(contactKin.bodyAnchorY, contactKin.shadowAnchorY);
+    assert.ok(midStrideKin.bodyLiftY < -3.0);
+    assert.equal(midStrideKin.shadowAnchorY, 16);
+    assert.ok(midStrideKin.bodyAnchorY < midStrideKin.shadowAnchorY);
+    assert.ok(midStrideKin.shadowScale < 1.0);
+
+    const lungePeak = computeArchivistKinematics({
+      x: 0,
+      y: 0,
+      aimAngle: 0,
+      moveAngle: 0,
+      moveSpeedRatio: 0,
+      elapsedTime: 0.1,
+      animState: 'ATTACK',
+      attackProgress: 0.32,
+      castProgress: 0,
+      dodgeProgress: 0,
+      hitProgress: 0,
+      deathProgress: 0,
+      levelUpProgress: 0,
+      drinkTimer: 0,
+      drinkFlaskKind: null,
+      appearance,
+    });
+    const lungeEnd = computeArchivistKinematics({
+      x: 0,
+      y: 0,
+      aimAngle: 0,
+      moveAngle: 0,
+      moveSpeedRatio: 0,
+      elapsedTime: 0.28,
+      animState: 'ATTACK',
+      attackProgress: 1.0,
+      castProgress: 0,
+      dodgeProgress: 0,
+      hitProgress: 0,
+      deathProgress: 0,
+      levelUpProgress: 0,
+      drinkTimer: 0,
+      drinkFlaskKind: null,
+      appearance,
+    });
+    assert.ok(lungePeak.groundOffsetX > 12);
+    assert.ok(Math.abs(lungeEnd.groundOffsetX) < 0.001);
+
+    const hitKin = computeArchivistKinematics({
+      x: 0,
+      y: 0,
+      aimAngle: 0,
+      moveAngle: 0,
+      moveSpeedRatio: 0,
+      hitRecoilX: -1,
+      hitRecoilY: 0,
+      elapsedTime: 0.1,
+      animState: 'HIT',
+      attackProgress: 0,
+      castProgress: 0,
+      dodgeProgress: 0,
+      hitProgress: 0.5,
+      deathProgress: 0,
+      levelUpProgress: 0,
+      drinkTimer: 0,
+      drinkFlaskKind: null,
+      appearance,
+    });
+    assert.ok(hitKin.groundOffsetX < -4.0);
+
+    const idleBossA = computeEnemyKinematics(
+      {
+        id: 'boss_7',
+        tier: 'ACT_BOSS',
+        role: 'BOSS',
+        x: 500,
+        y: 300,
+        vx: 0,
+        vy: 0,
+        hitFlash: 0,
+        chargeActive: false,
+        walkPhase: 0,
+      },
+      400,
+      400,
+      0.0
+    );
+    const idleBossB = computeEnemyKinematics(
+      {
+        id: 'boss_7',
+        tier: 'ACT_BOSS',
+        role: 'BOSS',
+        x: 500,
+        y: 300,
+        vx: 0,
+        vy: 0,
+        hitFlash: 0,
+        chargeActive: false,
+        walkPhase: 0,
+      },
+      400,
+      400,
+      0.65
+    );
+    assert.equal(idleBossA.bounceY, 0);
+    assert.equal(idleBossA.swayX, 0);
+    assert.equal(idleBossA.flipX, -1);
+    assert.notEqual(idleBossA.scaleY, idleBossB.scaleY);
+
+    const movingMobLeft = computeEnemyKinematics(
+      {
+        id: 'mob_3',
+        tier: 'NORMAL',
+        role: 'MELEE',
+        x: 500,
+        y: 300,
+        vx: -115,
+        vy: 10,
+        hitFlash: 0,
+        chargeActive: false,
+        walkPhase: Math.PI * 0.5,
+      },
+      650,
+      300,
+      0.3
+    );
+    const movingMobRight = computeEnemyKinematics(
+      {
+        id: 'mob_3',
+        tier: 'NORMAL',
+        role: 'MELEE',
+        x: 500,
+        y: 300,
+        vx: 115,
+        vy: 10,
+        hitFlash: 0,
+        chargeActive: false,
+        walkPhase: Math.PI * 0.5,
+      },
+      350,
+      300,
+      0.3
+    );
+    assert.equal(movingMobLeft.flipX, -1);
+    assert.equal(movingMobRight.flipX, 1);
+    assert.ok(movingMobLeft.bounceY < -2.5);
+    assert.ok(Math.abs(movingMobLeft.swayX) > 1.5);
+    assert.ok(movingMobLeft.shadowScale < 1.0);
   });
 });

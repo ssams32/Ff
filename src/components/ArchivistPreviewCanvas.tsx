@@ -88,7 +88,7 @@ export const ArchivistPreviewCanvas: React.FC<ArchivistPreviewCanvasProps> = ({
         y: anchorY,
         scale: effectiveScale,
         aimAngle,
-        moveAngle: aimAngle,
+        moveAngle: animState === 'MOVE' ? aimAngle : Math.PI * 0.5,
         moveSpeedRatio: animState === 'MOVE' ? 0.9 : 0,
         elapsedTime: t,
         animState,

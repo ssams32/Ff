@@ -4,147 +4,371 @@
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 63163
+    "bytes": 63040
   },
   "player_move": {
     "file": "player_move.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 72990
+    "bytes": 72858
   },
   "player_attack": {
     "file": "player_attack.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 77331
+    "bytes": 77239
   },
   "player_cast": {
     "file": "player_cast.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 92429
+    "bytes": 92235
   },
   "player_dodge": {
     "file": "player_dodge.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 79955
+    "bytes": 79523
   },
   "player_hit": {
     "file": "player_hit.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 78628
+    "bytes": 78251
   },
   "player_walk_0": {
     "file": "player_walk_0.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 58340
+    "bytes": 58135
   },
   "player_walk_1": {
     "file": "player_walk_1.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 62933
+    "bytes": 62619
   },
   "player_walk_2": {
     "file": "player_walk_2.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 66687
+    "bytes": 66244
   },
   "player_walk_3": {
     "file": "player_walk_3.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 63626
+    "bytes": 62704
   },
   "player_walk_4": {
     "file": "player_walk_4.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 63329
+    "bytes": 63214
   },
   "player_walk_5": {
     "file": "player_walk_5.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 66285
+    "bytes": 66161
   },
   "player_walk_6": {
     "file": "player_walk_6.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 72447
+    "bytes": 72302
   },
   "player_walk_7": {
     "file": "player_walk_7.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 63914
+    "bytes": 62803
+  },
+  "player_walk_back_0": {
+    "file": "player_walk_back_0.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 55208
+  },
+  "player_walk_back_1": {
+    "file": "player_walk_back_1.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 61084
+  },
+  "player_walk_back_2": {
+    "file": "player_walk_back_2.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 61605
+  },
+  "player_walk_back_3": {
+    "file": "player_walk_back_3.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 62977
+  },
+  "player_walk_back_4": {
+    "file": "player_walk_back_4.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 61125
+  },
+  "player_walk_back_5": {
+    "file": "player_walk_back_5.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 58987
+  },
+  "player_walk_back_6": {
+    "file": "player_walk_back_6.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 59060
+  },
+  "player_walk_back_7": {
+    "file": "player_walk_back_7.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63778
+  },
+  "player_walk_side_0": {
+    "file": "player_walk_side_0.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 65197
+  },
+  "player_walk_side_1": {
+    "file": "player_walk_side_1.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 66260
+  },
+  "player_walk_side_2": {
+    "file": "player_walk_side_2.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 65385
+  },
+  "player_walk_side_3": {
+    "file": "player_walk_side_3.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 65113
+  },
+  "player_walk_side_4": {
+    "file": "player_walk_side_4.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 66794
+  },
+  "player_walk_side_5": {
+    "file": "player_walk_side_5.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 66339
+  },
+  "player_walk_side_6": {
+    "file": "player_walk_side_6.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 66971
+  },
+  "player_walk_side_7": {
+    "file": "player_walk_side_7.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 61640
+  },
+  "player_walk_front_diag_0": {
+    "file": "player_walk_front_diag_0.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 66369
+  },
+  "player_walk_front_diag_1": {
+    "file": "player_walk_front_diag_1.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 64999
+  },
+  "player_walk_front_diag_2": {
+    "file": "player_walk_front_diag_2.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 68092
+  },
+  "player_walk_front_diag_3": {
+    "file": "player_walk_front_diag_3.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 69553
+  },
+  "player_walk_front_diag_4": {
+    "file": "player_walk_front_diag_4.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 68917
+  },
+  "player_walk_front_diag_5": {
+    "file": "player_walk_front_diag_5.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 69109
+  },
+  "player_walk_front_diag_6": {
+    "file": "player_walk_front_diag_6.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 69604
+  },
+  "player_walk_front_diag_7": {
+    "file": "player_walk_front_diag_7.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 70818
+  },
+  "player_walk_back_diag_0": {
+    "file": "player_walk_back_diag_0.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 62004
+  },
+  "player_walk_back_diag_1": {
+    "file": "player_walk_back_diag_1.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 61706
+  },
+  "player_walk_back_diag_2": {
+    "file": "player_walk_back_diag_2.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63336
+  },
+  "player_walk_back_diag_3": {
+    "file": "player_walk_back_diag_3.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 62916
+  },
+  "player_walk_back_diag_4": {
+    "file": "player_walk_back_diag_4.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 62716
+  },
+  "player_walk_back_diag_5": {
+    "file": "player_walk_back_diag_5.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 62619
+  },
+  "player_walk_back_diag_6": {
+    "file": "player_walk_back_diag_6.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63724
+  },
+  "player_walk_back_diag_7": {
+    "file": "player_walk_back_diag_7.png",
+    "width": 288,
+    "height": 304,
+    "footY": 298,
+    "bytes": 63482
   },
   "weapon_sword": {
     "file": "weapon_sword.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 63765
+    "bytes": 63243
   },
   "weapon_bow": {
     "file": "weapon_bow.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 87417
+    "bytes": 86977
   },
   "weapon_staff": {
     "file": "weapon_staff.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 88822
+    "bytes": 88350
   },
   "weapon_dagger": {
     "file": "weapon_dagger.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 79439
+    "bytes": 79073
   },
   "armor_cloth": {
     "file": "armor_cloth.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 63669
+    "bytes": 63302
   },
   "armor_leather": {
     "file": "armor_leather.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 74424
+    "bytes": 74420
   },
   "armor_chain": {
     "file": "armor_chain.png",
     "width": 288,
     "height": 304,
     "footY": 298,
-    "bytes": 76606
+    "bytes": 76162
   },
   "armor_plate": {
     "file": "armor_plate.png",
@@ -158,27 +382,157 @@
     "width": 320,
     "height": 304,
     "footY": 298,
-    "bytes": 82238
+    "bytes": 81959
   },
   "monster_plague": {
     "file": "monster_plague.png",
     "width": 320,
     "height": 304,
     "footY": 298,
-    "bytes": 99226
+    "bytes": 99177
   },
   "monster_cultist": {
     "file": "monster_cultist.png",
     "width": 320,
     "height": 304,
     "footY": 298,
-    "bytes": 65360
+    "bytes": 65286
   },
   "monster_bonelord": {
     "file": "monster_bonelord.png",
     "width": 384,
     "height": 384,
     "footY": 376,
-    "bytes": 202257
+    "bytes": 202013
+  },
+  "boss_act1": {
+    "file": "boss_act1.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 181430
+  },
+  "boss_act2": {
+    "file": "boss_act2.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 223956
+  },
+  "boss_act3": {
+    "file": "boss_act3.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 151150
+  },
+  "boss_act4": {
+    "file": "boss_act4.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 202842
+  },
+  "boss_act5": {
+    "file": "boss_act5.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 193684
+  },
+  "boss_act6": {
+    "file": "boss_act6.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 210461
+  },
+  "boss_act7": {
+    "file": "boss_act7.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 214231
+  },
+  "boss_act8": {
+    "file": "boss_act8.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 204831
+  },
+  "boss_act9": {
+    "file": "boss_act9.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 275171
+  },
+  "boss_act10": {
+    "file": "boss_act10.png",
+    "width": 384,
+    "height": 384,
+    "footY": 376,
+    "bytes": 245281
+  },
+  "floor_act1": {
+    "file": "floor_act1.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 132736
+  },
+  "floor_act2": {
+    "file": "floor_act2.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 113763
+  },
+  "floor_act3": {
+    "file": "floor_act3.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 107930
+  },
+  "floor_act4": {
+    "file": "floor_act4.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 125071
+  },
+  "floor_act5": {
+    "file": "floor_act5.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 127227
+  },
+  "floor_act6": {
+    "file": "floor_act6.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 105463
+  },
+  "floor_act7": {
+    "file": "floor_act7.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 120521
+  },
+  "floor_act8": {
+    "file": "floor_act8.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 130597
+  },
+  "floor_act9": {
+    "file": "floor_act9.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 100142
+  },
+  "floor_act10": {
+    "file": "floor_act10.jpg",
+    "width": 512,
+    "height": 512,
+    "bytes": 106091
   }
 }

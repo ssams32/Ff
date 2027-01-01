@@ -24,6 +24,51 @@ export type CharacterAnimState =
 
 export type FacingVertical = 'FRONT' | 'BACK';
 
+export type LocomotionBaseDir = 'FRONT' | 'FRONT_DIAG' | 'SIDE' | 'BACK_DIAG' | 'BACK';
+export type SpriteDirectionIndex8 = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type SectorIndex16 =
+  | 0
+  | 1
+  | 2
+  | 3
+  | 4
+  | 5
+  | 6
+  | 7
+  | 8
+  | 9
+  | 10
+  | 11
+  | 12
+  | 13
+  | 14
+  | 15;
+
+export interface DirectionalSpritePose {
+  dirIndex8: SpriteDirectionIndex8;
+  baseDir: LocomotionBaseDir;
+  flipX: 1 | -1;
+  centerAngle: number;
+}
+
+export interface Resolved16WayDirection {
+  sector16: SectorIndex16;
+  primary: DirectionalSpritePose;
+  secondary: DirectionalSpritePose | null;
+  secondaryWeight: number;
+}
+
+export const SPRITE_DIRECTIONS_8: readonly DirectionalSpritePose[] = [
+  { dirIndex8: 0, baseDir: 'SIDE', flipX: 1, centerAngle: 0 },
+  { dirIndex8: 1, baseDir: 'FRONT_DIAG', flipX: 1, centerAngle: Math.PI * 0.25 },
+  { dirIndex8: 2, baseDir: 'FRONT', flipX: 1, centerAngle: Math.PI * 0.5 },
+  { dirIndex8: 3, baseDir: 'FRONT_DIAG', flipX: -1, centerAngle: Math.PI * 0.75 },
+  { dirIndex8: 4, baseDir: 'SIDE', flipX: -1, centerAngle: Math.PI },
+  { dirIndex8: 5, baseDir: 'BACK_DIAG', flipX: -1, centerAngle: -Math.PI * 0.75 },
+  { dirIndex8: 6, baseDir: 'BACK', flipX: 1, centerAngle: -Math.PI * 0.5 },
+  { dirIndex8: 7, baseDir: 'BACK_DIAG', flipX: 1, centerAngle: -Math.PI * 0.25 },
+] as const;
+
 export interface WeaponVisualSpec {
   type: WeaponType;
   equipped: boolean;
@@ -490,6 +535,79 @@ export function resolveCharacterAppearance(
     buildAura,
     outlineColor: '#F3EDE2',
     scarRuneColor: buildAura.primaryColor,
+  };
+}
+
+export function shortestAngleDelta(fromRad: number, toRad: number): number {
+  let diff = (toRad - fromRad) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+export function stepAngleToward(currentRad: number, targetRad: number, maxStepRad: number): number {
+  const delta = shortestAngleDelta(currentRad, targetRad);
+  if (Math.abs(delta) <= maxStepRad) return targetRad;
+  return currentRad + Math.sign(delta) * maxStepRad;
+}
+
+export function resolve16WayDirection(
+  angleRad: number,
+  prevSector16?: SectorIndex16 | null,
+  prevDirIndex8?: SpriteDirectionIndex8 | null,
+  hysteresisRad = 0.075
+): Resolved16WayDirection {
+  const twoPi = Math.PI * 2;
+  const posAngle = ((angleRad % twoPi) + twoPi) % twoPi;
+  const sectorWidth16 = Math.PI / 8;
+  const halfSector16 = sectorWidth16 * 0.5;
+
+  let sector16 = (Math.round(posAngle / sectorWidth16) % 16) as SectorIndex16;
+  if (prevSector16 !== undefined && prevSector16 !== null) {
+    const prevCenter = prevSector16 * sectorWidth16;
+    if (Math.abs(shortestAngleDelta(prevCenter, posAngle)) <= halfSector16 + hysteresisRad) {
+      sector16 = prevSector16;
+    }
+  }
+
+  const sectorWidth8 = Math.PI / 4;
+  const scaled8 = posAngle / sectorWidth8;
+  const lower8 = (Math.floor(scaled8) % 8) as SpriteDirectionIndex8;
+  const upper8 = ((lower8 + 1) % 8) as SpriteDirectionIndex8;
+  const frac8 = scaled8 - Math.floor(scaled8);
+
+  const hystFrac8 = hysteresisRad / sectorWidth8;
+  let primaryIdx: SpriteDirectionIndex8;
+  if (prevDirIndex8 === lower8 && frac8 <= 0.5 + hystFrac8) {
+    primaryIdx = lower8;
+  } else if (prevDirIndex8 === upper8 && frac8 >= 0.5 - hystFrac8) {
+    primaryIdx = upper8;
+  } else {
+    primaryIdx = frac8 < 0.5 ? lower8 : upper8;
+  }
+
+  const neighborIdx = primaryIdx === lower8 ? upper8 : lower8;
+  const distFromMidpoint = Math.abs(frac8 - 0.5);
+  const blendHalfBand = 0.28;
+
+  if (distFromMidpoint >= blendHalfBand) {
+    return {
+      sector16,
+      primary: SPRITE_DIRECTIONS_8[primaryIdx],
+      secondary: null,
+      secondaryWeight: 0,
+    };
+  }
+
+  const t = 1 - distFromMidpoint / blendHalfBand;
+  const smoothT = t * t * (3 - 2 * t);
+  const secondaryWeight = 0.5 * smoothT;
+
+  return {
+    sector16,
+    primary: SPRITE_DIRECTIONS_8[primaryIdx],
+    secondary: secondaryWeight > 0.01 ? SPRITE_DIRECTIONS_8[neighborIdx] : null,
+    secondaryWeight: secondaryWeight > 0.01 ? secondaryWeight : 0,
   };
 }
 
